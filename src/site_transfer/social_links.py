@@ -5,6 +5,7 @@ destination exists or is authorized. Unknown paths stay unknown.
 """
 from dataclasses import dataclass
 from urllib.parse import urlsplit
+import re
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,3 +139,47 @@ def classify_social_url(value: str) -> SocialLink | None:
         return SocialLink(platform, _purpose(platform, host, parts.path))
     except ValueError:
         return None
+
+
+# Explicit public-looking profile paths only. A recognized host is not
+# sufficient: invite, login, redirect and private-contact URLs are withheld.
+_PUBLIC_PATTERNS = {
+    "facebook": (r"/[A-Za-z0-9][A-Za-z0-9.]{0,79}/?", r"/(?:pages|people)/[A-Za-z0-9._-]{1,80}(?:/[0-9]{1,24})?/?"),
+    "instagram": (r"/[A-Za-z0-9._]{1,30}/?",),
+    "x": (r"/[A-Za-z0-9_]{1,15}/?",),
+    "twitter": (r"/[A-Za-z0-9_]{1,15}/?",),
+    "linkedin": (r"/(?:company|in|school)/[A-Za-z0-9._-]{1,100}/?",),
+    "youtube": (r"/(?:channel|c|user)/[A-Za-z0-9._-]{1,100}/?", r"/@[A-Za-z0-9._-]{1,100}/?"),
+    "tiktok": (r"/@[A-Za-z0-9._-]{1,40}/?",),
+    "threads": (r"/@[A-Za-z0-9._-]{1,40}/?",),
+    "pinterest": (r"/[A-Za-z0-9_]{1,50}/?",),
+    "reddit": (r"/(?:r|u|user)/[A-Za-z0-9_-]{1,50}/?",),
+    "vk": (r"/[A-Za-z0-9._-]{1,80}/?",),
+    "ok": (r"/(?:group|profile)/[0-9]{1,24}/?",),
+}
+_RESERVED = frozenset("accounts account login logout signup register settings explore search home share sharer intent messages inbox direct stories reels reel p pin pins watch shorts live redirect oauth authorize auth privacy terms help support about contact admin api embed download invite join joinchat connect i me app apps developer developers business marketplace groups notifications discover challenge checkpoint reset password security sessions token".split())
+
+
+def public_social_href(value, *, attribute="href"):
+    """Return an unchanged observed public-looking HTTPS profile URL, or a gap.
+
+    This does not verify the destination or its owner. Query strings, fragments,
+    contact/deep links and ambiguous routes are deliberately not exported.
+    Never strip a query and present the result as the original destination.
+    """
+    link = classify_social_url(value)
+    if not link:
+        return None, "destination_unavailable"
+    if attribute != "href":
+        return None, "dynamic_destination_unverified"
+    parsed = urlsplit(value)
+    if parsed.scheme != "https" or parsed.query or parsed.fragment or "?" in value or "#" in value:
+        return None, "destination_requires_review"
+    if link.purpose in {"share", "messenger", "contact"}:
+        return None, "destination_requires_review"
+    patterns = _PUBLIC_PATTERNS.get(link.platform, ())
+    if not any(re.fullmatch(pattern, parsed.path) for pattern in patterns):
+        return None, "destination_requires_review"
+    if any(segment.lower() in _RESERVED for segment in parsed.path.strip("/").split("/")):
+        return None, "destination_requires_review"
+    return value, "observed_public_candidate"

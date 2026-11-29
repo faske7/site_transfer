@@ -17,6 +17,7 @@ _FIXED_KINDS = {
     "routes.json": EvidenceKind.ROUTES,
     "design-tokens.json": EvidenceKind.DESIGN_TOKENS,
     "asset-manifest.json": EvidenceKind.ASSET_MANIFEST,
+    "social-discovery.json": EvidenceKind.SOCIAL_DISCOVERY,
     "interaction-manifest.json": EvidenceKind.INTERACTION_MANIFEST,
     "device-manifest.json": EvidenceKind.DEVICE_MANIFEST,
     "scroll-timeline-manifest.json": EvidenceKind.TIMELINE_MANIFEST,
@@ -27,6 +28,7 @@ def _kind(name: str) -> EvidenceKind:
     if name in _FIXED_KINDS:
         return _FIXED_KINDS[name]
     for prefix, kind in (
+        ("assets/social/", EvidenceKind.SOCIAL_ASSET),
         ("screenshots/", EvidenceKind.SCREENSHOT),
         ("design/", EvidenceKind.DESIGN_REPORT),
         ("interactions/", EvidenceKind.INTERACTION_SCREENSHOT),

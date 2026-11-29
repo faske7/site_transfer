@@ -1,7 +1,7 @@
 """Bounded, read-only discovery in an already-loaded capture page.
 
-No network calls, clicking, resource bytes, handler source, or destination
-URLs are persisted. Labels and CSS hints are candidates, not visual proof.
+No extra network calls or clicking; raw handler source, asset URLs and
+non-public destination candidates are not persisted. Labels and CSS hints are candidates, not visual proof.
 """
 from collections import defaultdict
 from hashlib import sha256
@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 import re
 
 from .pipeline import CaptureCancelled
-from .social_links import classify_social_url, SocialLink, _HOSTS, _SUBDOMAINS, _DEEP
+from .social_links import classify_social_url, public_social_href, SocialLink, _HOSTS, _SUBDOMAINS, _DEEP
 from .social_models import SocialOccurrence
 from .social_visual import build_groups, compare_samples, visual_dimensions
 
@@ -21,7 +21,7 @@ LIMITATIONS = [
     "Component/group labels are semantic heuristics; order is DOM order, not visual flex/grid order.",
     "Labels, classes, data attributes and icon mechanisms are candidate evidence, not verified icon identity.",
     "Visibility is sampled rendered-box visibility, not occlusion or viewport intersection.",
-    "Raw destinations, handler source and asset URLs are not persisted; only authorized or registry icon files are saved.",
+    "Only explicit public-looking HTTPS profile destinations are retained; contact, share, invite, query-bearing and dynamic destinations require review. Handler source and asset URLs are not persisted.",
     "No extra navigation, interactions or resource downloads; timeline-only states are not sampled here.",
     "Visual values are sampled computed CSS and rendered rectangles, not a pixel comparison; pseudo-element boxes have no verified rectangle.",
     "Interaction and responsive correspondence uses structural candidates, not proven DOM identity across contexts; absence does not prove hidden.",
@@ -312,7 +312,7 @@ def _route(url):
 
 
 def discover_social(page, url, viewport, *, sample_kind="baseline", state_id=None, screenshot=None, screenshot_sha256=None, asset_store=None, loaded_images=None):
-    """Return compact evidence. Destination values only exist in the transient sample."""
+    """Return compact evidence. Only vetted public-looking destination candidates survive the transient sample."""
     route = _route(url)
     raw = page.evaluate(DISCOVERY_JS, {
         "platforms": _PLATFORMS, "hosts": sorted(set(_HOSTS) | set(_SUBDOMAINS)),
@@ -356,6 +356,9 @@ def discover_social(page, url, viewport, *, sample_kind="baseline", state_id=Non
             dimensions=visual_dimensions(item.get('visual')),
             icon_candidates=[{k:v for k,v in candidate.items() if k != "_payload"} for candidate in item["icons"]],
         )
+        row["href"], row["href_status"] = public_social_href(item["href"], attribute=item["href_attribute"])
+        if row["hint_conflict"]:
+            row["href"], row["href_status"] = None, "platform_conflict"
         if asset_store is not None:
             candidates = item['icons']
             if original_budget <= 0:
