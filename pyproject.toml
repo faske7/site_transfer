@@ -22,7 +22,7 @@ site-transfer = "site_transfer.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-site_transfer = ["resources/*.json", "resources/templates/*.j2"]
+site_transfer = ["resources/*.json", "resources/templates/*.j2", "resources/social_icons/*.json", "resources/social_icons/*.txt", "resources/social_icons/*/*.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
