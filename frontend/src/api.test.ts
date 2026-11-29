@@ -28,3 +28,12 @@ describe("Studio API client", () => {
     expect(transport).toHaveBeenCalledWith("/api/v1/projects",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(config)});
   });
 });
+
+it("uses scoped social review and explicit approval requests", async()=>{
+ const transport=vi.fn(async (_path:string,_init?:RequestInit)=>Response.json({items:[],approvals:[]}));
+ const client=createClient(transport);
+ await client.socialReview("p","r",12,"x");
+ expect(transport).toHaveBeenCalledWith("/api/v1/projects/p/captures/r/social?offset=12&limit=12&platform=x",undefined);
+ await client.updateSocialApprovals("p",[],[]);
+ expect(transport).toHaveBeenCalledWith("/api/v1/projects/p/social-approvals",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({expected:[],approvals:[],confirmed:true})});
+});

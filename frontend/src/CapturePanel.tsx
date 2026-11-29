@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import SocialPanel from "./SocialPanel";
 import type { Capture } from "./api";
 
 export default function CapturePanel({projectId}:{projectId:string}) {
@@ -100,6 +101,7 @@ export default function CapturePanel({projectId}:{projectId:string}) {
       <p>Inventory only. Source asset licenses are unknown; verify permission before reuse.</p>
       {["completed","partial"].includes(job.status) && (job.manifest.artifacts??[]).length>0 && <p><a className="primary" href={"/api/v1/projects/"+encodeURIComponent(projectId)+"/captures/"+encodeURIComponent(job.id)+"/reference-kit"} download>Download Reference Kit (.zip)</a></p>}
       <p className="muted">Review reference evidence before sharing. The kit contains only the selected run, generated Codex instructions and observed evidence.</p>
+      {["completed","partial"].includes(job.status)&&<SocialPanel key={job.id} projectId={projectId} runId={job.id} active={active||["pending","building"].includes(job.kit_status??"")}/>}
       <h3>Design intelligence</h3>
       {job.manifest.design_tokens && <p><a className="secondary" href={"/api/v1/projects/"+encodeURIComponent(projectId)+"/captures/"+encodeURIComponent(job.id)+"/design-tokens"} target="_blank" rel="noreferrer">Open design tokens and responsive observations (JSON)</a></p>}
       {(job.manifest.design_reports??[]).length===0 && <p className="muted">No design reports recorded for this run. Older PR-04 captures remain available; start a new capture if you need design data.</p>}
