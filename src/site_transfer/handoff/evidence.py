@@ -17,6 +17,7 @@ _FIXED_KINDS = {
     "routes.json": EvidenceKind.ROUTES,
     "design-tokens.json": EvidenceKind.DESIGN_TOKENS,
     "asset-manifest.json": EvidenceKind.ASSET_MANIFEST,
+    "social-discovery.json": EvidenceKind.SOCIAL_DISCOVERY,
     "interaction-manifest.json": EvidenceKind.INTERACTION_MANIFEST,
     "device-manifest.json": EvidenceKind.DEVICE_MANIFEST,
     "scroll-timeline-manifest.json": EvidenceKind.TIMELINE_MANIFEST,
@@ -27,6 +28,7 @@ def _kind(name: str) -> EvidenceKind:
     if name in _FIXED_KINDS:
         return _FIXED_KINDS[name]
     for prefix, kind in (
+        ("assets/social/", EvidenceKind.SOCIAL_ASSET),
         ("screenshots/", EvidenceKind.SCREENSHOT),
         ("design/", EvidenceKind.DESIGN_REPORT),
         ("interactions/", EvidenceKind.INTERACTION_SCREENSHOT),
@@ -69,6 +71,11 @@ def load_evidence(job: dict, root: Path | str) -> EvidenceBundle:
     The caller supplies the trusted registry job and its corresponding run root.
     """
     entries, reports, selected = verify_selected_evidence(job, root)
+    return bundle_from_verified(job, entries, reports, selected)
+
+
+def bundle_from_verified(job, entries, reports, selected):
+    """Compose immutable evidence from the shared verifier without a second scan."""
     run_id = str(job["id"])
     if not run_id:
         raise ValueError("Missing capture run identity")

@@ -9,7 +9,7 @@ from .pages import PREFIX, obj, rows, ref
 _CATEGORIES = {
     "typography": ("font-family", "font-size", "font-weight", "font-style",
                    "line-height", "letter-spacing", "text-align", "text-transform"),
-    "colors": ("color", "background-color", "border-top-color", "border-right-color",
+    "colors": ("color", "background-color", "fill", "stroke", "border-top-color", "border-right-color",
                "border-bottom-color", "border-left-color"),
     "spacing": ("gap", "row-gap", "column-gap", "padding-top", "padding-right",
                 "padding-bottom", "padding-left", "margin-top", "margin-right",
@@ -18,7 +18,7 @@ _CATEGORIES = {
                "min-height", "max-height", "flex-direction", "flex-wrap",
                "align-items", "justify-content", "grid-template-columns",
                "grid-template-rows", "box-sizing", "z-index", "overflow-x", "overflow-y"),
-    "borders": ("border-radius", "border-top-width", "border-right-width",
+    "borders": ("border-radius", "border-top-left-radius", "border-top-right-radius", "border-bottom-left-radius", "border-bottom-right-radius", "border-top-width", "border-right-width",
                 "border-bottom-width", "border-left-width", "border-top-style",
                 "box-shadow"),
     "media": ("aspect-ratio", "object-fit", "object-position"),
@@ -73,7 +73,8 @@ def build_design_system(bundle: EvidenceBundle, component_map: ComponentMap) -> 
             category = _PROPERTY_CATEGORY.get(prop)
             if category is None:
                 continue
-            pointer = component.measurement.json_pointer + "/style/" + _escape_pointer(prop)
+            style_path = "/visual/style/" if component.kind == "social_control" else "/style/"
+            pointer = component.measurement.json_pointer + style_path + _escape_pointer(prop)
             grouped[(category, prop, value)].append(DesignUse(
                 component.id, EvidenceRef(component.measurement.evidence_id, pointer)))
     values = tuple(

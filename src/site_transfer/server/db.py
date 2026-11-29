@@ -72,3 +72,27 @@ def list_projects(limit: int, offset: int) -> list[dict]:
 def ready() -> bool:
     with connect() as conn:
         return conn.execute("SELECT version FROM studio_schema WHERE version = 4").fetchone() is not None
+
+
+def update_social_approvals(project_id, expected, approvals):
+    """Update only approval metadata, with optimistic concurrency and a project lock."""
+    from site_transfer.config import validate_config
+    with connect() as conn:
+        item=conn.execute("SELECT id,config,created_at FROM projects WHERE id=%s FOR UPDATE",
+                          (project_id,)).fetchone()
+        if item is None:
+            return None
+        config=item["config"]
+        current=config.get("assets",{}).get("social_original_approvals",[])
+        if current!=expected:
+            raise RuntimeError("Approvals changed; refresh before editing")
+        active=conn.execute("""SELECT id FROM capture_jobs WHERE project_id=%s AND
+            (status IN ('queued','running') OR kit_status IN ('pending','building')) LIMIT 1""",
+            (project_id,)).fetchone()
+        if active:
+            raise RuntimeError("Finish active capture or kit before editing approvals")
+        config=dict(config)
+        config["assets"]=dict(config.get("assets",{}),social_original_approvals=approvals)
+        validate_config(config)
+        return conn.execute("UPDATE projects SET config=%s WHERE id=%s RETURNING id,config,created_at",
+                            (Jsonb(config),project_id)).fetchone()

@@ -194,3 +194,49 @@ def test_worker_heartbeat_and_event_scope(registry):
     jobs.create(job,project)
     assert len(jobs.events(project,job))==1
     assert jobs.events(uuid4(),job)==[]
+
+
+def test_social_approval_conflict_with_active_capture(registry):
+    project,_=registry
+    grant={"sha256":"a"*64,"license":"CC0-1.0","attribution":"fixture"}
+    job=uuid4()
+    jobs.create(job,project)
+    with pytest.raises(RuntimeError,match="active"):
+        db.update_social_approvals(project,[],[grant])
+    assert jobs.request_cancel(project,job)
+    assert db.update_social_approvals(project,[],[grant])["config"]["assets"]["social_original_approvals"]==[grant]
+    with pytest.raises(RuntimeError,match="changed"):
+        db.update_social_approvals(project,[],[])
+    assert db.update_social_approvals(project,[grant],[])["config"]["assets"]["social_original_approvals"]==[]
+
+
+def test_social_approval_and_capture_serialized(registry):
+    project,_=registry
+    grant={"sha256":"b"*64,"license":"CC0-1.0","attribution":"fixture"}
+    barrier=Barrier(2)
+    def edit():
+        barrier.wait(timeout=5)
+        try:
+            db.update_social_approvals(project,[],[grant])
+            return "saved"
+        except RuntimeError as exc:
+            assert "active" in str(exc)
+            return "blocked"
+    def start():
+        barrier.wait(timeout=5)
+        return jobs.create(uuid4(),project)
+    with ThreadPoolExecutor(2) as pool:
+        first=pool.submit(edit)
+        second=pool.submit(start)
+        outcome=first.result(timeout=10)
+        assert second.result(timeout=10)["status"]=="queued"
+    assert db.get_project(project)["config"].get("assets",{}).get("social_original_approvals",[])==([grant] if outcome=="saved" else [])
+
+
+def test_pending_kit_blocks_approval_edit(registry):
+    project,_=registry
+    job=completed(project)
+    with pytest.raises(RuntimeError,match="active"):
+        db.update_social_approvals(project,[],[])
+    assert jobs.request_cancel(project,job)
+    assert db.update_social_approvals(project,[],[])

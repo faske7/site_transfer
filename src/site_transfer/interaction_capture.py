@@ -6,6 +6,9 @@ from urllib.parse import urlsplit
 
 from .browser import context_for, origin
 from .pipeline import CaptureCancelled
+from .social_discovery import sample_social
+from .social_visual import compare_interaction
+from .social_extraction import LoadedImages
 from .screenshot_quality import inspect_png
 from .page_readiness import wait_ready, check_cancelled
 from .cookie_consent import handle_cookie_consent, consent_quality
@@ -161,7 +164,7 @@ def observe(page, state, cancelled=lambda:False):
     return before,after,verified
 
 
-def capture_state(browser, viewport, expected, root: Path, state, cancelled=lambda:False, *, consent_config=None):
+def capture_state(browser, viewport, expected, root: Path, state, cancelled=lambda:False, *, consent_config=None, social_enabled=False, social_store=None):
     if cancelled():
         raise CaptureCancelled("Capture cancelled before interaction")
     result=dict(state)
@@ -181,6 +184,7 @@ def capture_state(browser, viewport, expected, root: Path, state, cancelled=lamb
     try:
         context=context_for(browser,viewport,expected,network_gate=gate)
         page=context.new_page()
+        social_loaded = LoadedImages(page) if social_store is not None and social_store.approvals else None
         def close_popup(popup):
             popups.append(True)
             popup.close()
@@ -226,6 +230,8 @@ def capture_state(browser, viewport, expected, root: Path, state, cancelled=lamb
             raise CaptureCancelled("Capture cancelled before action")
         stage="action"
         reject_application_crash(page)
+        social_before = sample_social(page, state["url"], state["viewport"], cancelled=cancelled,
+            sample_kind="interaction_before", state_id=state["id"]) if social_enabled else None
         before,after,verified=observe(page,state,cancelled)
         reject_application_crash(page)
         result.update(before=before,after=after,expectation_verified=verified)
@@ -263,11 +269,21 @@ def capture_state(browser, viewport, expected, root: Path, state, cancelled=lamb
         result["quality"]=consent_quality(result["quality"],consent)
         if action_navigation() or page.url!=state["url"]:
             raise StateFailure("navigation_changed","Interaction attempted navigation or popup")
+        social_report = sample_social(page, state["url"], state["viewport"], cancelled=cancelled,
+            asset_store=social_store, loaded_images=social_loaded,
+            sample_kind="interaction", state_id=state["id"], screenshot=relative.as_posix(),
+            screenshot_sha256=hashlib.sha256(data).hexdigest()) if social_enabled else None
+        if action_navigation() or page.url!=state["url"]:
+            raise StateFailure("navigation_changed","Interaction attempted navigation or popup")
         stage="publication"
         target.write_bytes(data)
         result.update(status="captured",path=relative.as_posix(),
                       sha256=hashlib.sha256(target.read_bytes()).hexdigest(),
                       before=before,after=after,expectation_verified=verified)
+        if social_report is not None:
+            social_report["interaction_action"] = state["action"]
+            social_report["interaction_comparison"] = compare_interaction(social_before, social_report)
+            result["social_discovery"] = social_report
     except CaptureCancelled:
         if target is not None:
             target.unlink(missing_ok=True)

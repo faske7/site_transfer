@@ -8,8 +8,15 @@ from zipfile import ZipFile, ZIP_DEFLATED
 from .documentation import initialize_project
 from .validation import REQUIRED_FILES, validate_project
 
-MAX_BYTES = 512 * 1024 * 1024
+MAX_BYTES = 2 * 1024 * 1024 * 1024
 PREFIX = "design/reference/"
+
+
+def check_kit_size(total):
+    """Bound the selected uncompressed evidence, not the compressed ZIP size."""
+    if total > MAX_BYTES:
+        raise ValueError(f"Reference kit exceeds {MAX_BYTES // (1024 * 1024)} MiB "
+                         f"(counted {total} bytes; limit {MAX_BYTES} bytes)")
 
 
 def evidence_file(root, name):
@@ -246,6 +253,9 @@ def selected_files(manifest):
     files.update(interaction_files(manifest))
     files.update(device_files(manifest))
     files.update(timeline_files(manifest))
+    if any(k in manifest for k in ("social_discovery_manifest","social_discovery_sha256","social_discovery_count")):
+        from .social_handoff import selected_social_manifest
+        files.update(selected_social_manifest(manifest))
     return files
 
 
@@ -272,8 +282,7 @@ def verify_selected_evidence(job, root):
         path = evidence_file(root, name)
         size = path.stat().st_size
         total += size
-        if total > MAX_BYTES:
-            raise ValueError("Reference kit exceeds 512 MiB")
+        check_kit_size(total)
         checksum = digest(path)
         if expected and expected != checksum:
             raise ValueError("Screenshot checksum mismatch")
@@ -304,13 +313,41 @@ def verify_selected_evidence(job, root):
         report=report_for("scroll-timeline-manifest.json")
         if report.get("sequences")!=manifest.get("scroll_timeline"):
             raise ValueError("Timeline manifest differs from registry")
+    if manifest.get('social_discovery_manifest'):
+        from .social_handoff import (validate_social_assets, validate_social_bytes, MAX_REPORT, MAX_RUN_BYTES)
+        if entry_index['social-discovery.json'][0].stat().st_size > MAX_REPORT:
+            raise ValueError('Social discovery report exceeds limit')
+        social = report_for('social-discovery.json')
+        social_files, _ = validate_social_assets(social, manifest, selected)
+        social_total = 0
+        for name, expected in sorted(social_files.items()):
+            path = evidence_file(root, name)
+            size = path.stat().st_size
+            social_total += size
+            total += size
+            check_kit_size(total)
+            if social_total > MAX_RUN_BYTES:
+                raise ValueError('Reference kit social asset size exceeds limit')
+            validate_social_bytes(path, name)
+            if digest(path) != expected:
+                raise ValueError('Social asset checksum mismatch')
+            selected[name] = expected
+            entries.append((name, path, size, expected))
     return entries, reports, selected
 
 
 def build_kit(config, job, root, output):
     """Write ZIP to caller-owned temporary file. No changes to original project."""
     manifest = job["manifest"]
-    entries, _, _ = verify_selected_evidence(job, root)
+    entries, reports, selected = verify_selected_evidence(job, root)
+    derived, social_summary = {}, None
+    if 'social-discovery.json' in reports:
+        from .social_handoff import build_social_handoff
+        derived, social_summary = build_social_handoff(reports['social-discovery.json'], manifest, selected, config)
+        from .handoff.evidence import bundle_from_verified
+        from .handoff.social_export import export_social_integration
+        derived.update(export_social_integration(bundle_from_verified(job, entries, reports, selected)))
+    check_kit_size(sum(size for _, _, size, _ in entries) + sum(map(len, derived.values())))
     with TemporaryDirectory() as directory:
         docs = initialize_project(config, Path(directory))
         task = docs / "TASK.md"
@@ -338,15 +375,32 @@ def build_kit(config, job, root, output):
                          f"{len(manifest.get('errors', []))} recorded errors. "
                          "See design/reference/capture-manifest.json for coverage and gaps. "
                          "No target implementation or visual comparison has been verified.\n")
+        if social_summary is not None:
+            with task.open('a', encoding='utf-8') as handle:
+                handle.write('\n## Social media\nRead docs/handoff/SOCIAL_MEDIA.md and its JSON evidence first. Use only included local icons; do not search for replacements or invent destinations. Read docs/handoff/IMPLEMENTATION_PLAN.md and docs/handoff/MISSING_EVIDENCE.md for the scoped social tasks and gaps; these do not constitute a complete site plan.\n')
+            with (docs / 'CONTEXT.md').open('a', encoding='utf-8') as handle:
+                handle.write('\nSocial media evidence: docs/handoff/SOCIAL_MEDIA.md. Review missing evidence and asset rights before reuse.\n')
         if validate_project(docs):
             raise ValueError("Invalid handoff documentation")
         index = {"schema_version": 1, "run_id": str(job["id"]), "status": job["status"],
                  "files": [{"path": PREFIX+name, "bytes":size, "sha256":sha} for name, _, size, sha in entries],
                  "limitations": ["Only selected run evidence", "Source assets not included", "Review before sharing"]}
+        if social_summary is not None:
+            index["social_media"] = social_summary
+            index["limitations"] = ["Only selected run evidence", "Only recorded authorized social assets and licensed registry approximations included", "Review before sharing"]
+            index["files"].extend({"path":name,"bytes":len(data),"sha256":hashlib.sha256(data).hexdigest()} for name,data in sorted(derived.items()))
         with ZipFile(output, "w", compression=ZIP_DEFLATED, compresslevel=3) as archive:
             for name in REQUIRED_FILES:
                 archive.write(docs / name, name)
             archive.writestr("reference-kit.json", json.dumps(index, indent=2))
-            for name, path, _, _ in entries:
-                archive.write(path, PREFIX+name)
+            for name, path, size, checksum in entries:
+                if name.startswith("assets/social/") or name == "social-discovery.json":
+                    data = path.read_bytes()
+                    if hashlib.sha256(data).hexdigest() != checksum:
+                        raise ValueError("Social evidence changed during packaging")
+                    archive.writestr(PREFIX+name, data)
+                else:
+                    archive.write(path, PREFIX+name)
+            for name, data in sorted(derived.items()):
+                archive.writestr(name, data)
     return index

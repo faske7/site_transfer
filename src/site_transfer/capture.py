@@ -15,6 +15,8 @@ from .interactions import inspect_interactions
 from .interaction_capture import planned_states, capture_state, LIMITATIONS
 from .config import validate_config
 from .assets import inventory, combine
+from .social_discovery import sample_social, combine_social
+from .social_extraction import SocialAssetStore, LoadedImages
 from .pipeline import CaptureCancelled
 from .reliable_capture import capture_png, QualityFailure
 from .cookie_consent import handle_cookie_consent, consent_unresolved, consent_quality
@@ -48,7 +50,10 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
     capture_quality = []
     design_entries = []
     asset_reports = []
+    social_reports = []
+    social_checkpoint = {"count": -1, "sha256": None}
     assets_enabled = config.get('assets', {}).get('enabled', True)
+    social_store = SocialAssetStore(root, config.get('assets', {}).get('social_original_approvals', [])) if assets_enabled else None
     measurements = config.get('measurements', {}).get('enabled', True)
     interactions = config.get('interactions', {}).get('enabled', True)
     device_config = config.get("measurements", {}).get("device_emulation", {})
@@ -79,6 +84,12 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
             data["asset_manifest"] = "asset-manifest.json"
             data["asset_count"] = catalog["count"]
             write_json(root / "asset-manifest.json", catalog)
+            if social_checkpoint["count"] != len(social_reports):
+                write_json(root / "social-discovery.json", combine_social(social_reports))
+                social_checkpoint.update(count=len(social_reports), sha256=hashlib.sha256((root / "social-discovery.json").read_bytes()).hexdigest())
+            data["social_discovery_manifest"] = "social-discovery.json"
+            data["social_discovery_sha256"] = social_checkpoint["sha256"]
+            data["social_discovery_count"] = sum(len(report["items"]) for report in social_reports)
         if scenario_states:
             interaction_report = {"schema_version": 1, "states": list(scenario_states), "limitations": LIMITATIONS}
             write_json(root / "interaction-manifest.json", interaction_report)
@@ -119,6 +130,7 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                 context = context_for(browser, viewport, expected)
                 try:
                     page = context.new_page()
+                    social_loaded = LoadedImages(page) if social_store is not None and social_store.approvals else None
                     response = page.goto(url, wait_until="domcontentloaded", timeout=timeout)
                     if response is None or response.status >= 400 or origin(page.url) != expected:
                         raise ValueError("Page failed or redirected outside source origin")
@@ -145,6 +157,9 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                             if candidate and candidate not in routes and len(routes) < limit:
                                 routes.append(candidate)
                     if assets_enabled:
+                        social_reports.append(sample_social(page, url, viewport["name"], cancelled=cancelled,
+                            asset_store=social_store, loaded_images=social_loaded,
+                            screenshot=relative.as_posix(), screenshot_sha256=artifacts[baseline_index]["sha256"]))
                         try:
                             asset_reports.append(inventory(page, url, viewport["name"]))
                         except Exception as exc:
@@ -228,7 +243,10 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                     if baseline_index is None:
                         result = dict(state, status="skipped", reason="Baseline unavailable")
                     else:
-                        result = capture_state(browser, viewport, expected, root, state, cancelled, consent_config=consent_config)
+                        result = capture_state(browser, viewport, expected, root, state, cancelled, consent_config=consent_config, social_enabled=assets_enabled, social_store=social_store)
+                        social_report = result.pop("social_discovery", None)
+                        if social_report is not None and result["status"] == "captured":
+                            social_reports.append(social_report)
                         result["baseline_index"] = baseline_index
                     scenario_states[state_index] = result
                     if consent_unresolved(result.get("cookie_consent",{})):
@@ -248,7 +266,10 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                     device = device_entries[device_index]
                     if cancelled():
                         raise CaptureCancelled("Capture cancelled at device boundary")
-                    result = capture_device(browser, expected, root, device, cancelled, consent_config=consent_config)
+                    result = capture_device(browser, expected, root, device, cancelled, consent_config=consent_config, social_enabled=assets_enabled, social_store=social_store)
+                    social_report = result.pop("social_discovery", None)
+                    if social_report is not None and result["status"] == "captured":
+                        social_reports.append(social_report)
                     device_entries[device_index] = result
                     if consent_unresolved(result.get("cookie_consent",{})):
                         errors.append({"url":url,"viewport":device["id"],"stage":"cookie_consent",

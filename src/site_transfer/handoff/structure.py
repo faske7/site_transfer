@@ -6,6 +6,7 @@ from .components import ComponentMap, build_component_map
 from .design import DesignSystem, build_design_system
 from .models import EvidenceBundle
 from .pages import Page, build_page_map
+from .social import SocialIntelligence, build_social_intelligence
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,6 +21,7 @@ class StructureIntelligence:
     pages: tuple[PageComponents, ...]
     components: ComponentMap
     design: DesignSystem
+    social: SocialIntelligence | None = None
 
 
 def build_structure(bundle: EvidenceBundle) -> StructureIntelligence:
@@ -33,4 +35,5 @@ def build_structure(bundle: EvidenceBundle) -> StructureIntelligence:
         tuple(PageComponents(page, tuple(ids[page.id])) for page in pages),
         components,
         build_design_system(bundle, components),
+        build_social_intelligence(bundle),
     )

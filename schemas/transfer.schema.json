@@ -368,6 +368,20 @@
       "properties": {
         "enabled": {
           "type": "boolean"
+        },
+        "social_original_approvals": {
+          "type": "array",
+          "maxItems": 512,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sha256", "license", "attribution"],
+            "properties": {
+              "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+              "license": {"type": "string", "enum": ["CC0-1.0", "CC-BY-4.0", "user-authorized"]},
+              "attribution": {"type": "string", "minLength": 1, "maxLength": 300}
+            }
+          }
         }
       }
     },

@@ -61,3 +61,52 @@ def test_list_and_read(client, monkeypatch):
     assert client.get("/api/v1/projects").json()["items"] == []
     assert client.get("/api/v1/projects/00000000-0000-0000-0000-000000000000").status_code == 404
     assert client.get("/api/v1/projects?limit=101").status_code == 422
+
+
+PROJECT="00000000-0000-0000-0000-000000000001"
+RUN="00000000-0000-0000-0000-000000000002"
+SOCIAL=f"/api/v1/projects/{PROJECT}/captures/{RUN}/social"
+APPROVALS=f"/api/v1/projects/{PROJECT}/social-approvals"
+
+
+def test_social_review_legacy_and_terminal_guard(client, monkeypatch, config, tmp_path):
+    job={"manifest":{},"status":"completed"}
+    monkeypatch.setattr(api.jobs,"get",lambda *args:job)
+    monkeypatch.setattr(api.db,"get_project",lambda *args:{"config":config})
+    monkeypatch.setattr(api,"run_root",lambda *args:tmp_path)
+    assert client.get(SOCIAL).json()=={"status":"unavailable","reason":"legacy_or_disabled","items":[],"total":0}
+    assert client.get(SOCIAL+"?limit=21").status_code==422
+    job["status"]="running"
+    assert client.get(SOCIAL).status_code==409
+    monkeypatch.setattr(api.jobs,"get",lambda *args:None)
+    assert client.get(SOCIAL).status_code==404
+
+
+def test_social_approval_confirmation_and_conflict(client, monkeypatch, config):
+    grant={"sha256":"a"*64,"license":"CC0-1.0","attribution":"fixture"}
+    payload={"expected":[],"approvals":[grant],"confirmed":True}
+    calls=[]
+    def save(pid,expected,approvals):
+        calls.append((expected,approvals))
+        return {"config":dict(config,assets={"social_original_approvals":approvals})}
+    monkeypatch.setattr(api.db,"update_social_approvals",save)
+    assert client.put(APPROVALS,json=dict(payload,confirmed=False)).status_code==422
+    assert client.put(APPROVALS,json=payload,headers={"Origin":"https://evil.example"}).status_code==403
+    assert calls==[]
+    assert client.put(APPROVALS,json=payload).json()=={"approvals":[grant]}
+    assert calls==[([], [grant])]
+    def conflict(*args):
+        raise RuntimeError("Approvals changed")
+    monkeypatch.setattr(api.db,"update_social_approvals",conflict)
+    assert client.put(APPROVALS,json=payload).status_code==409
+
+
+def test_cached_social_kit_revoked_grant_blocks_download(client,monkeypatch,config,tmp_path):
+    from site_transfer.server import social
+    monkeypatch.setattr(api.jobs,"get",lambda *args:{"kit_status":"ready","manifest":{"social_discovery_manifest":"social-discovery.json"},"kit_info":{}})
+    monkeypatch.setattr(api.db,"get_project",lambda *args:{"config":config})
+    monkeypatch.setattr(api,"run_root",lambda *args:tmp_path)
+    def denied(*args):
+        raise ValueError("Original social asset approval missing")
+    monkeypatch.setattr(social,"require_current_grants",denied)
+    assert client.get(f"/api/v1/projects/{PROJECT}/captures/{RUN}/pipeline-kit").status_code==409
