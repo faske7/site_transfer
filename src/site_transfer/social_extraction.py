@@ -341,6 +341,8 @@ class SocialAssetStore:
 
     def resolve(self, platform, candidates, loaded, *, conflict=False):
         attempts = []
+        if conflict:
+            return asdict(SocialAsset()), None, [{'kind':'original','code':'platform_conflict'}]
         for candidate in sorted(candidates, key=lambda c: PRIORITY.get(c["kind"], 99)):
             if candidate["kind"] not in PRIORITY:
                 if candidate["kind"] == "icon_font":

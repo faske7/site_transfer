@@ -57,6 +57,12 @@ def validate_config(config: object) -> dict:
         # Do not echo entire values; configuration must not contain secrets.
         raise ConfigError(f"Invalid configuration at {location} ({error.validator})")
     _validate_url(config["source"]["url"])
+    approvals = config.get("assets", {}).get("social_original_approvals", [])
+    digests = [entry["sha256"] for entry in approvals]
+    if len(digests) != len(set(digests)):
+        raise ConfigError("Social original approvals must have unique SHA-256 values")
+    if any(not entry["attribution"].strip() or any(ord(c) < 32 or ord(c) == 127 for c in entry["attribution"]) for entry in approvals):
+        raise ConfigError("Social original attribution must be nonempty single-line text")
     names = [v["name"] for v in config.get("viewports", [])]
     if len(names) != len(set(names)):
         raise ConfigError("Viewport names must be unique")

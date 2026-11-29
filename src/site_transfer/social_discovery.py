@@ -255,6 +255,7 @@ def discover_social(page, url, viewport, *, sample_kind="baseline", state_id=Non
         "extract": asset_store is not None,
     })
     rows = []
+    original_budget = 24
     group_order = defaultdict(int)
     for item in raw["items"]:
         detected = classify_social_url(item["href"])
@@ -288,7 +289,13 @@ def discover_social(page, url, viewport, *, sample_kind="baseline", state_id=Non
             icon_candidates=[{k:v for k,v in candidate.items() if k != "_payload"} for candidate in item["icons"]],
         )
         if asset_store is not None:
-            asset, provenance, issues = asset_store.resolve(link.platform, item['icons'], loaded_images, conflict=row['hint_conflict'])
+            candidates = item['icons']
+            if original_budget <= 0:
+                candidates = [{k:v for k,v in x.items() if k != '_payload'} for x in candidates]
+            asset, provenance, issues = asset_store.resolve(link.platform, candidates, loaded_images, conflict=row['hint_conflict'])
+            original_budget -= 1
+            if original_budget < 0:
+                issues.append({'kind':'original','code':'sample_original_budget'})
             row.update(asset=asset, asset_provenance=provenance, extraction_issues=issues)
         rows.append(row)
     return {"route": route, "viewport": viewport, "sample_kind": sample_kind,
