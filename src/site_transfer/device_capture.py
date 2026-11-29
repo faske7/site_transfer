@@ -5,6 +5,7 @@ from pathlib import Path
 from .browser import context_for, origin
 from .measurements import measure
 from .social_discovery import sample_social
+from .social_extraction import LoadedImages
 from .pipeline import CaptureCancelled
 from .reliable_capture import capture_png, QualityFailure, DEVICE_TIMEOUT_MS
 from .cookie_consent import handle_cookie_consent, consent_quality
@@ -52,7 +53,7 @@ def planned_devices(url):
     return [dict(profile,url=url,status="not_attempted") for profile in profiles()]
 
 
-def capture_device(browser, expected, root:Path, entry, cancelled=lambda:False, *, consent_config=None, social_enabled=False):
+def capture_device(browser, expected, root:Path, entry, cancelled=lambda:False, *, consent_config=None, social_enabled=False, social_store=None):
     if cancelled():
         raise CaptureCancelled("Capture cancelled before device capture")
     result=dict(entry)
@@ -62,6 +63,7 @@ def capture_device(browser, expected, root:Path, entry, cancelled=lambda:False, 
         options=device_options(entry,browser.version)
         context=context_for(browser,entry,expected,device_options=options)
         page=context.new_page()
+        social_loaded = LoadedImages(page) if social_store is not None and social_store.approvals else None
         response=page.goto(entry["url"],wait_until="domcontentloaded",timeout=12000)
         if response is None or response.status>=400 or origin(page.url)!=expected:
             raise ValueError("Device page unavailable")
@@ -79,6 +81,7 @@ def capture_device(browser, expected, root:Path, entry, cancelled=lambda:False, 
         quality=consent_quality(capture_png(page,target,expected,cancelled,DEVICE_TIMEOUT_MS,device=True),consent)
         result["quality"]=quality
         social_report = sample_social(page, entry["url"], entry["id"], cancelled=cancelled,
+            asset_store=social_store, loaded_images=social_loaded,
             sample_kind="device", screenshot=relative.as_posix(),
             screenshot_sha256=hashlib.sha256(target.read_bytes()).hexdigest()) if social_enabled else None
         observed=page.evaluate("""() => ({

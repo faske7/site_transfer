@@ -20,7 +20,7 @@ LIMITATIONS = [
     "Component/group labels are semantic heuristics; order is DOM order, not visual flex/grid order.",
     "Labels, classes, data attributes and icon mechanisms are candidate evidence, not verified icon identity.",
     "Visibility is sampled rendered-box visibility, not occlusion or viewport intersection.",
-    "Raw destinations, handler source and asset URLs are not persisted; extraction/export deferred.",
+    "Raw destinations, handler source and asset URLs are not persisted; only authorized or registry icon files are saved.",
     "No extra navigation, interactions or resource downloads; timeline-only states are not sampled here.",
 ]
 _PLATFORMS = sorted(set(_HOSTS.values()) | set(_SUBDOMAINS.values()) | set(_DEEP.values()) | {"email", "phone"})
@@ -35,6 +35,48 @@ DISCOVERY_JS = r"""
   const started = performance.now();
   const expired = () => performance.now() - started > 350;
   const hints = new Set();
+  let payloadBudget=512*1024;
+  function payload(n,kind,pseudo) {
+    if(!opts.extract || payloadBudget<=0) return null;
+    let value=null;
+    if(kind==='inline_svg'||kind==='svg_sprite') {
+      const markup=new XMLSerializer().serializeToString(n);
+      if(markup.length>65536) return null;
+      value={markup};
+      if(kind==='svg_sprite') {
+        const use=n.querySelector('use');
+        if(!use) return null;
+        const href=use.getAttribute('href')||use.getAttribute('xlink:href')||'';
+        try {
+          const u=new URL(href,document.baseURI);
+          const fragment=u.hash.slice(1);
+          if(!fragment) return null;
+          value.fragment=fragment;
+          if(href.startsWith('#')) {
+            const symbol=document.getElementById(fragment);
+            if(!symbol||symbol.localName!=='symbol') return null;
+            const serialized=new XMLSerializer().serializeToString(symbol);
+            if(serialized.length>65536) return null;
+            value.symbol='<svg xmlns="http://www.w3.org/2000/svg">'+serialized+'</svg>';
+          } else {
+            u.hash='';value.url=u.href;
+          }
+        } catch (_) {return null;}
+      }
+    } else if(kind==='image') {
+      value={url:n.currentSrc||n.src||''};
+    } else if(kind==='css_background'||kind==='css_mask') {
+      const st=getComputedStyle(n,pseudo);
+      const css=kind==='css_background'?st.backgroundImage:(st.maskImage||st.webkitMaskImage||'');
+      const match=css.match(/^url\((?:"([^"]*)"|'([^']*)'|([^)]*))\)$/i);
+      if(match) value={url:match[1]||match[2]||match[3]};
+    }
+    if(!value) return null;
+    const size=JSON.stringify(value).length;
+    if(size>payloadBudget||size>256*1024) return null;
+    payloadBudget-=size;
+    return value;
+  }
   const attr = (el, key) => (el.getAttribute(key) || '').slice(0, 300);
   const role = el => attr(el,'role').toLowerCase();
   const control = el => ['a','button'].includes(el.localName) || ['button','link'].includes(role(el));
@@ -142,7 +184,7 @@ DISCOVERY_JS = r"""
       if(expired()) break;
       const pos=locator(n);
       if(!pos) continue;
-      const add=(kind,pseudo=null)=>kinds.push({kind,locator:pos,pseudo});
+      const add=(kind,pseudo=null)=>kinds.push({kind,locator:pos,pseudo,_payload:payload(n,kind,pseudo)});
       if(n.localName==='svg') add(n.querySelector('use')?'svg_sprite':'inline_svg');
       if(n.localName==='use') add((attr(n,'href')||attr(n,'xlink:href')).startsWith('#')?'svg_use_local':'svg_use_external');
       if(n.localName==='img') add('image');
@@ -203,13 +245,14 @@ def _route(url):
     return urlsplit(url).path or "/"
 
 
-def discover_social(page, url, viewport, *, sample_kind="baseline", state_id=None, screenshot=None, screenshot_sha256=None):
+def discover_social(page, url, viewport, *, sample_kind="baseline", state_id=None, screenshot=None, screenshot_sha256=None, asset_store=None, loaded_images=None):
     """Return compact evidence. Destination values only exist in the transient sample."""
     route = _route(url)
     raw = page.evaluate(DISCOVERY_JS, {
         "platforms": _PLATFORMS, "hosts": sorted(set(_HOSTS) | set(_SUBDOMAINS)),
         "schemes": sorted(set(_DEEP) | {"mailto", "tel"}),
         "maxNodes": MAX_NODES, "maxCandidates": MAX_CANDIDATES, "maxChildren": MAX_CHILDREN,
+        "extract": asset_store is not None,
     })
     rows = []
     group_order = defaultdict(int)
@@ -242,8 +285,11 @@ def discover_social(page, url, viewport, *, sample_kind="baseline", state_id=Non
             href_attribute=item["href_attribute"] if detected else None,
             has_inline_handler=item["has_inline_handler"], visible=item["visible"],
             custom_target=bool(item["target"] and not target),
-            icon_candidates=item["icons"],
+            icon_candidates=[{k:v for k,v in candidate.items() if k != "_payload"} for candidate in item["icons"]],
         )
+        if asset_store is not None:
+            asset, provenance, issues = asset_store.resolve(link.platform, item['icons'], loaded_images, conflict=row['hint_conflict'])
+            row.update(asset=asset, asset_provenance=provenance, extraction_issues=issues)
         rows.append(row)
     return {"route": route, "viewport": viewport, "sample_kind": sample_kind,
             "state_id": state_id, "screenshot": screenshot, "screenshot_sha256": screenshot_sha256,
@@ -251,12 +297,12 @@ def discover_social(page, url, viewport, *, sample_kind="baseline", state_id=Non
             "scanned": raw["scanned"], "truncated": raw["truncated"], "items": rows}
 
 
-def sample_social(page, url, viewport, *, cancelled=lambda: False, **metadata):
+def sample_social(page, url, viewport, *, cancelled=lambda: False, asset_store=None, loaded_images=None, **metadata):
     """A discovery failure never invalidates an otherwise successful capture."""
     if cancelled():
         raise CaptureCancelled("Capture cancelled before social discovery")
     try:
-        result = discover_social(page, url, viewport, **metadata)
+        result = discover_social(page, url, viewport, asset_store=asset_store, loaded_images=loaded_images, **metadata)
     except CaptureCancelled:
         raise
     except Exception:
