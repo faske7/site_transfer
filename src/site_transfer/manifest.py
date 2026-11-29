@@ -8,8 +8,15 @@ from zipfile import ZipFile, ZIP_DEFLATED
 from .documentation import initialize_project
 from .validation import REQUIRED_FILES, validate_project
 
-MAX_BYTES = 512 * 1024 * 1024
+MAX_BYTES = 2 * 1024 * 1024 * 1024
 PREFIX = "design/reference/"
+
+
+def check_kit_size(total):
+    """Bound the selected uncompressed evidence, not the compressed ZIP size."""
+    if total > MAX_BYTES:
+        raise ValueError(f"Reference kit exceeds {MAX_BYTES // (1024 * 1024)} MiB "
+                         f"(counted {total} bytes; limit {MAX_BYTES} bytes)")
 
 
 def evidence_file(root, name):
@@ -275,8 +282,7 @@ def verify_selected_evidence(job, root):
         path = evidence_file(root, name)
         size = path.stat().st_size
         total += size
-        if total > MAX_BYTES:
-            raise ValueError("Reference kit exceeds 512 MiB")
+        check_kit_size(total)
         checksum = digest(path)
         if expected and expected != checksum:
             raise ValueError("Screenshot checksum mismatch")
@@ -319,7 +325,8 @@ def verify_selected_evidence(job, root):
             size = path.stat().st_size
             social_total += size
             total += size
-            if total > MAX_BYTES or social_total > MAX_RUN_BYTES:
+            check_kit_size(total)
+            if social_total > MAX_RUN_BYTES:
                 raise ValueError('Reference kit social asset size exceeds limit')
             validate_social_bytes(path, name)
             if digest(path) != expected:
@@ -340,8 +347,7 @@ def build_kit(config, job, root, output):
         from .handoff.evidence import bundle_from_verified
         from .handoff.social_export import export_social_integration
         derived.update(export_social_integration(bundle_from_verified(job, entries, reports, selected)))
-    if sum(size for _, _, size, _ in entries) + sum(map(len, derived.values())) > MAX_BYTES:
-        raise ValueError('Reference kit exceeds 512 MiB')
+    check_kit_size(sum(size for _, _, size, _ in entries) + sum(map(len, derived.values())))
     with TemporaryDirectory() as directory:
         docs = initialize_project(config, Path(directory))
         task = docs / "TASK.md"
