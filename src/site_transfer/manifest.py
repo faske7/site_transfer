@@ -336,6 +336,9 @@ def build_kit(config, job, root, output):
     if 'social-discovery.json' in reports:
         from .social_handoff import build_social_handoff
         derived, social_summary = build_social_handoff(reports['social-discovery.json'], manifest, selected, config)
+        from .handoff.evidence import bundle_from_verified
+        from .handoff.social_export import export_social_integration
+        derived.update(export_social_integration(bundle_from_verified(job, entries, reports, selected)))
     if sum(size for _, _, size, _ in entries) + sum(map(len, derived.values())) > MAX_BYTES:
         raise ValueError('Reference kit exceeds 512 MiB')
     with TemporaryDirectory() as directory:
@@ -367,7 +370,7 @@ def build_kit(config, job, root, output):
                          "No target implementation or visual comparison has been verified.\n")
         if social_summary is not None:
             with task.open('a', encoding='utf-8') as handle:
-                handle.write('\n## Social media\nRead docs/handoff/SOCIAL_MEDIA.md and its JSON evidence first. Use only included local icons; do not search for replacements or invent destinations.\n')
+                handle.write('\n## Social media\nRead docs/handoff/SOCIAL_MEDIA.md and its JSON evidence first. Use only included local icons; do not search for replacements or invent destinations. Read docs/handoff/IMPLEMENTATION_PLAN.md and docs/handoff/MISSING_EVIDENCE.md for the scoped social tasks and gaps; these do not constitute a complete site plan.\n')
             with (docs / 'CONTEXT.md').open('a', encoding='utf-8') as handle:
                 handle.write('\nSocial media evidence: docs/handoff/SOCIAL_MEDIA.md. Review missing evidence and asset rights before reuse.\n')
         if validate_project(docs):

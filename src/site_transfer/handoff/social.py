@@ -132,7 +132,7 @@ def build_social_intelligence(bundle):
                 return identity
             asset=obj(row.get("asset"))
             local_file=bundle.files.get(asset.get("path"))
-            usable=(local_file is not None and local_file.kind==EvidenceKind.SOCIAL_ASSET
+            usable=(not row.get("hint_conflict") and local_file is not None and local_file.kind==EvidenceKind.SOCIAL_ASSET
                     and local_file.sha256==asset.get("sha256")
                     and asset.get("source") in {"original","registry_approximation","registry_exact"})
             asset_task=task("asset","ready" if usable else "blocked",
@@ -147,7 +147,7 @@ def build_social_intelligence(bundle):
             if not visual:
                 gap("social_visual_evidence_unavailable",record,component,(visual_task,))
             href=row.get("href")
-            link_task=task("destination","review_required" if href else "blocked",
+            link_task=task("destination","review_required" if href and not row.get("hint_conflict") and usable and visual else "blocked",
                 "Confirm destination ownership and target configuration; never invent a missing href or activate an unapproved destination.",(visual_task,))
             if not href:
                 gap("social_destination_unavailable",record,component,(link_task,))
@@ -161,6 +161,8 @@ def build_social_intelligence(bundle):
                 interactions.append(ref(bundle,NAME,base+"/interaction_comparison",EvidenceKind.SOCIAL_DISCOVERY))
             else:
                 gap("social_interaction_comparison_unavailable",sample.record)
+    if not rows(doc.get("samples")):
+        gaps.append(SocialGap(stable_id("SGAP",bundle.run_id,"samples"),None,"social_samples_unavailable",ref(bundle,NAME),()))
     for j,_ in enumerate(rows(obj(doc.get("responsive_comparisons")).get("comparisons"))):
         responsive.append(ref(bundle,NAME,f"/responsive_comparisons/comparisons/{j}",EvidenceKind.SOCIAL_DISCOVERY))
     if not responsive:
