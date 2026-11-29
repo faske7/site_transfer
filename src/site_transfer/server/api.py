@@ -255,6 +255,39 @@ def asset_manifest(project_id: UUID, job_id: UUID):
     return FileResponse(path, media_type="application/json", headers={"X-Content-Type-Options":"nosniff"})
 
 
+
+@app.get("/api/v1/projects/{project_id}/captures/{job_id}/social")
+def social_review(project_id: UUID, job_id: UUID, offset: int=Query(0,ge=0),
+                  limit: int=Query(12,ge=1,le=20), platform: str|None=Query(None,max_length=40)):
+    from .social import review_social
+    job=jobs.get(project_id,job_id)
+    item=db.get_project(project_id)
+    if job is None or item is None:
+        raise HTTPException(status_code=404,detail="Capture not found")
+    if job["status"] not in ("completed","partial"):
+        raise HTTPException(status_code=409,detail="Select a completed or partial capture")
+    try:
+        return review_social(job,run_root(project_id,job_id),item["config"],offset,limit,platform)
+    except (ValueError,OSError,KeyError,TypeError) as exc:
+        raise HTTPException(status_code=422,detail="Social evidence integrity check failed") from exc
+
+
+@app.put("/api/v1/projects/{project_id}/social-approvals")
+def social_approvals(project_id: UUID, payload: dict=Body(...)):
+    if (set(payload)!={"expected","approvals","confirmed"} or payload["confirmed"] is not True
+        or any(not isinstance(payload[key],list) or len(payload[key])>512 for key in ("expected","approvals"))):
+        raise HTTPException(status_code=422,detail="Explicit approval confirmation and current revision required")
+    try:
+        item=db.update_social_approvals(project_id,payload["expected"],payload["approvals"])
+    except ConfigError as exc:
+        raise HTTPException(status_code=422,detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409,detail=str(exc)) from exc
+    if item is None:
+        raise HTTPException(status_code=404,detail="Project not found")
+    return {"approvals":item["config"].get("assets",{}).get("social_original_approvals",[])}
+
+
 @app.get("/api/v1/projects/{project_id}/captures/{job_id}/reference-kit")
 def reference_kit(project_id: UUID, job_id: UUID):
     job = jobs.get(project_id, job_id)
@@ -369,6 +402,12 @@ def pipeline_kit(project_id: UUID, job_id: UUID):
     if item is None or item["kit_status"]!="ready":
         raise HTTPException(status_code=404,detail="Pipeline kit unavailable")
     try:
+        if item["manifest"].get("social_discovery_manifest"):
+            from .social import require_current_grants
+            project=db.get_project(project_id)
+            if project is None:
+                raise ValueError("Project missing")
+            require_current_grants(item,run_root(project_id,job_id),project["config"])
         name=item["kit_info"].get("path","reference-kit.zip")
         if name!="reference-kit.zip":
             parts=Path(name).parts
