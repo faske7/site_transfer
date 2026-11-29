@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 from .browser import context_for, origin
 from .pipeline import CaptureCancelled
+from .social_discovery import sample_social
 from .screenshot_quality import inspect_png
 from .page_readiness import wait_ready, check_cancelled
 from .cookie_consent import handle_cookie_consent, consent_quality
@@ -161,7 +162,7 @@ def observe(page, state, cancelled=lambda:False):
     return before,after,verified
 
 
-def capture_state(browser, viewport, expected, root: Path, state, cancelled=lambda:False, *, consent_config=None):
+def capture_state(browser, viewport, expected, root: Path, state, cancelled=lambda:False, *, consent_config=None, social_enabled=False):
     if cancelled():
         raise CaptureCancelled("Capture cancelled before interaction")
     result=dict(state)
@@ -263,11 +264,18 @@ def capture_state(browser, viewport, expected, root: Path, state, cancelled=lamb
         result["quality"]=consent_quality(result["quality"],consent)
         if action_navigation() or page.url!=state["url"]:
             raise StateFailure("navigation_changed","Interaction attempted navigation or popup")
+        social_report = sample_social(page, state["url"], state["viewport"], cancelled=cancelled,
+            sample_kind="interaction", state_id=state["id"], screenshot=relative.as_posix(),
+            screenshot_sha256=hashlib.sha256(data).hexdigest()) if social_enabled else None
+        if action_navigation() or page.url!=state["url"]:
+            raise StateFailure("navigation_changed","Interaction attempted navigation or popup")
         stage="publication"
         target.write_bytes(data)
         result.update(status="captured",path=relative.as_posix(),
                       sha256=hashlib.sha256(target.read_bytes()).hexdigest(),
                       before=before,after=after,expectation_verified=verified)
+        if social_report is not None:
+            result["social_discovery"] = social_report
     except CaptureCancelled:
         if target is not None:
             target.unlink(missing_ok=True)

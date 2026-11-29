@@ -4,6 +4,7 @@ from pathlib import Path
 
 from .browser import context_for, origin
 from .measurements import measure
+from .social_discovery import sample_social
 from .pipeline import CaptureCancelled
 from .reliable_capture import capture_png, QualityFailure, DEVICE_TIMEOUT_MS
 from .cookie_consent import handle_cookie_consent, consent_quality
@@ -51,7 +52,7 @@ def planned_devices(url):
     return [dict(profile,url=url,status="not_attempted") for profile in profiles()]
 
 
-def capture_device(browser, expected, root:Path, entry, cancelled=lambda:False, *, consent_config=None):
+def capture_device(browser, expected, root:Path, entry, cancelled=lambda:False, *, consent_config=None, social_enabled=False):
     if cancelled():
         raise CaptureCancelled("Capture cancelled before device capture")
     result=dict(entry)
@@ -77,6 +78,9 @@ def capture_device(browser, expected, root:Path, entry, cancelled=lambda:False, 
         target.parent.mkdir(parents=True,exist_ok=True)
         quality=consent_quality(capture_png(page,target,expected,cancelled,DEVICE_TIMEOUT_MS,device=True),consent)
         result["quality"]=quality
+        social_report = sample_social(page, entry["url"], entry["id"], cancelled=cancelled,
+            sample_kind="device", screenshot=relative.as_posix(),
+            screenshot_sha256=hashlib.sha256(target.read_bytes()).hexdigest()) if social_enabled else None
         observed=page.evaluate("""() => ({
             inner_width:innerWidth,inner_height:innerHeight,screen_width:screen.width,screen_height:screen.height,
             dpr:devicePixelRatio,max_touch_points:navigator.maxTouchPoints,user_agent:navigator.userAgent,
@@ -98,6 +102,8 @@ def capture_device(browser, expected, root:Path, entry, cancelled=lambda:False, 
                       screenshot_mode=quality["screenshot_mode"],
                       image_size=quality["image_size"],observed=observed,design=summary,
                       media_queries=snapshot["media_queries"],limits=snapshot["limits"])
+        if social_report is not None:
+            result["social_discovery"] = social_report
     except CaptureCancelled:
         if target is not None:
             target.unlink(missing_ok=True)
@@ -120,4 +126,4 @@ def capture_device(browser, expected, root:Path, entry, cancelled=lambda:False, 
 
 def registry_entry(entry):
     """Keep large device design evidence out of PostgreSQL job progress."""
-    return {k:v for k,v in entry.items() if k not in ("design","media_queries","limits")}
+    return {k:v for k,v in entry.items() if k not in ("design","media_queries","limits","social_discovery")}
