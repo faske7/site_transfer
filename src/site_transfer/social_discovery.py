@@ -204,7 +204,7 @@ DISCOVERY_JS = r"""
     const out={};
     for(const key of styleKeys) {
       const v=cleanCSS(st.getPropertyValue(key));
-      if(v!==null) out[key]=v;
+      if(v!==null && !(key==='transition-property' && v.includes('--'))) out[key]=v;
     }
     return out;
   }

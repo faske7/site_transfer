@@ -119,7 +119,7 @@ def _pair(a,b):
     unmatched_after=[r["id"] for k,rows in bi.items() if len(rows)!=1 or len(ai.get(k,[]))!=1 for r in rows]
     return {"basis":"structural_locator_platform_purpose_component_candidate",
             "matches":matches,"unmatched_before":unmatched_before,"unmatched_after":unmatched_after,
-            "partial":a.get("status")!="observed" or b.get("status")!="observed",
+            "partial":a.get("status")!="observed" or b.get("status")!="observed" or any(not r.get("visual") for s in (a,b) for r in s.get("items",[])),
             "limitations":["Correspondence is not proven identity; unmatched is not evidence of hiding.",
                            "Style changes are sampled, not proof of transition completion."]}
 
