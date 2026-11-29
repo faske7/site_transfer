@@ -71,6 +71,11 @@ def load_evidence(job: dict, root: Path | str) -> EvidenceBundle:
     The caller supplies the trusted registry job and its corresponding run root.
     """
     entries, reports, selected = verify_selected_evidence(job, root)
+    return bundle_from_verified(job, entries, reports, selected)
+
+
+def bundle_from_verified(job, entries, reports, selected):
+    """Compose immutable evidence from the shared verifier without a second scan."""
     run_id = str(job["id"])
     if not run_id:
         raise ValueError("Missing capture run identity")

@@ -190,6 +190,21 @@ def build_component_map(bundle: EvidenceBundle) -> ComponentMap:
                     signature = fingerprint(selector, 3, set())
                     if signature is not None:
                         groups[(view, kind, signature)].append(component)
+    from .social import social_samples, social_component_id, NAME
+    for sample in social_samples(bundle):
+        if sample.url is None:
+            limits.add('unattributed_social_sample')
+            continue
+        for j,row in enumerate(sample.rows):
+            visual=obj(row.get('visual'))
+            styles=tuple(sorted((k,v) for k,v in obj(visual.get('style')).items()
+                                 if isinstance(k,str) and isinstance(v,str) and v))
+            components.append(Component(
+                social_component_id(bundle,sample,row),stable_id('PAGE',bundle.run_id,sample.url),
+                sample.url,sample.viewport,'structural:'+str(row.get('locator') or ''),
+                'social_control','candidate',None,
+                ref(bundle,NAME,f'/samples/{sample.index}/items/{j}',EvidenceKind.SOCIAL_DISCOVERY),
+                sample.screenshot,sample.quality,'context_only',_rect(visual),styles))
     shared = []
     for key, group in groups.items():
         if len({c.url for c in group}) > 1:

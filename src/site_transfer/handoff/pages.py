@@ -85,6 +85,11 @@ def build_page_map(bundle: EvidenceBundle) -> tuple[Page, ...]:
                 ref(bundle, "capture-manifest.json", f"/{key}/{i}"),
                 ref(bundle, row.get("path"), kind=artifact_kind) if artifact_kind else None,
             ))
+    from .social import social_samples
+    for sample in social_samples(bundle):
+        if sample.url in index:
+            index[sample.url].append(PageEvidence('social',sample.viewport,sample.status,sample.quality,
+                                                  sample.record,sample.screenshot))
     result = []
     seen = set()
     for i, url in enumerate(routes):
