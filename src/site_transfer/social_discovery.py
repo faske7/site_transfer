@@ -11,6 +11,7 @@ import re
 from .pipeline import CaptureCancelled
 from .social_links import classify_social_url, SocialLink, _HOSTS, _SUBDOMAINS, _DEEP
 from .social_models import SocialOccurrence
+from .social_visual import build_groups, compare_samples, visual_dimensions
 
 MAX_NODES = 6000
 MAX_CANDIDATES = 150
@@ -22,6 +23,9 @@ LIMITATIONS = [
     "Visibility is sampled rendered-box visibility, not occlusion or viewport intersection.",
     "Raw destinations, handler source and asset URLs are not persisted; only authorized or registry icon files are saved.",
     "No extra navigation, interactions or resource downloads; timeline-only states are not sampled here.",
+    "Visual values are sampled computed CSS and rendered rectangles, not a pixel comparison; pseudo-element boxes have no verified rectangle.",
+    "Interaction and responsive correspondence uses structural candidates, not proven DOM identity across contexts; absence does not prove hidden.",
+    "Active is sampled only when naturally present; no synthetic press, focus or navigation is introduced.",
 ]
 _PLATFORMS = sorted(set(_HOSTS.values()) | set(_SUBDOMAINS.values()) | set(_DEEP.values()) | {"email", "phone"})
 _REL = {"noopener", "noreferrer", "nofollow", "external", "ugc", "sponsored", "opener"}
@@ -168,6 +172,57 @@ DISCOVERY_JS = r"""
     }
     return el.parentElement;
   }
+  const styleKeys=[
+    'display','visibility','position','top','right','bottom','left','z-index','width','height',
+    'min-width','min-height','max-width','max-height','box-sizing',
+    'color','background-color','fill','stroke','stroke-width','opacity',
+    'border-top-width','border-right-width','border-bottom-width','border-left-width',
+    'border-top-color','border-right-color','border-bottom-color','border-left-color',
+    'border-top-style','border-right-style','border-bottom-style','border-left-style',
+    'border-top-left-radius','border-top-right-radius','border-bottom-right-radius','border-bottom-left-radius',
+    'padding-top','padding-right','padding-bottom','padding-left',
+    'margin-top','margin-right','margin-bottom','margin-left','box-shadow',
+    'outline-color','outline-style','outline-width','outline-offset',
+    'font-size','font-weight','line-height','text-align','vertical-align','cursor',
+    'transform','transform-origin','transition-property','transition-duration','transition-delay',
+    'transition-timing-function','animation-duration','animation-delay','animation-timing-function',
+    'animation-iteration-count','animation-direction','animation-fill-mode','animation-play-state',
+    'flex-direction','flex-wrap','justify-content','align-items','align-content','align-self',
+    'row-gap','column-gap','order','grid-auto-flow','grid-template-columns','grid-template-rows',
+    'overflow-x','overflow-y','pointer-events','object-fit','object-position',
+    'background-size','background-position','background-repeat','mask-size','mask-position','mask-repeat'
+  ];
+  function cleanCSS(v) {
+    v=v.trim();
+    // Do not serialize URL-bearing values, strings, custom identifiers with escapes or arbitrary markup.
+    if(!v||v.length>240||/url\s*\(|image-set\s*\(|attr\s*\(|var\s*\(/i.test(v)||
+       !/^[A-Za-z0-9#.,%+\-()\s/]+$/.test(v)) return null;
+    return v;
+  }
+  function style(el,pseudo=null) {
+    const st=getComputedStyle(el,pseudo);
+    const out={};
+    for(const key of styleKeys) {
+      const v=cleanCSS(st.getPropertyValue(key));
+      if(v!==null) out[key]=v;
+    }
+    return out;
+  }
+  const rounded=n=>Number.isFinite(n)?Math.round(n*1000)/1000:null;
+  function rect(el) {
+    const r=el.getBoundingClientRect();
+    return {x:rounded(r.x),y:rounded(r.y),width:rounded(r.width),height:rounded(r.height),
+      document_x:rounded(r.x+scrollX),document_y:rounded(r.y+scrollY)};
+  }
+  function visual(el,pseudo=null) {
+    return {rect:pseudo?null:rect(el),style:style(el,pseudo)};
+  }
+  function states(el) {
+    return {hover:el.matches(':hover'),focus:el.matches(':focus'),
+      focus_visible:el.matches(':focus-visible'),focus_within:el.matches(':focus-within'),
+      active:el.matches(':active'),disabled:el.matches(':disabled,[aria-disabled="true"]')};
+  }
+  const groupVisuals=new Map();
   function cssKinds(el, pseudo=null) {
     const out=[];
     const st=getComputedStyle(el,pseudo);
@@ -184,7 +239,13 @@ DISCOVERY_JS = r"""
       if(expired()) break;
       const pos=locator(n);
       if(!pos) continue;
-      const add=(kind,pseudo=null)=>kinds.push({kind,locator:pos,pseudo,_payload:payload(n,kind,pseudo)});
+      const visuals=new Map();
+      const add=(kind,pseudo=null)=>{
+        if(kinds.length>=30||expired()) return;
+        const key=pseudo||'element';
+        if(!visuals.has(key)) visuals.set(key,visual(n,pseudo));
+        kinds.push({kind,locator:pos,pseudo,visual:visuals.get(key),_payload:payload(n,kind,pseudo)});
+      };
       if(n.localName==='svg') add(n.querySelector('use')?'svg_sprite':'inline_svg');
       if(n.localName==='use') add((attr(n,'href')||attr(n,'xlink:href')).startsWith('#')?'svg_use_local':'svg_use_external');
       if(n.localName==='img') add('image');
@@ -230,13 +291,18 @@ DISCOVERY_JS = r"""
     if(!pos) {truncated=true;continue;}
     const icons=inspect(el,children);
     if(expired()) {truncated=true;break;}
-    items.push({locator:pos,group:locator(group(el)),component:component(el),
+    const groupEl=group(el), groupPos=locator(groupEl);
+    if(groupPos&&!groupVisuals.has(groupPos)) groupVisuals.set(groupPos,visual(groupEl));
+    items.push({locator:pos,group:groupPos,component:component(el),
+      visual:visual(el),states:states(el),
       href:link.href,href_attribute:link.attribute,hints:[...hints].sort(),
       target:attr(el,'target').toLowerCase(),rel:attr(el,'rel').toLowerCase().split(/\s+/),
       has_inline_handler:el.hasAttribute('onclick'),visible:rendered(el),
       icons,dom_index:scanned});
   }
-  return {items,scanned,truncated};
+  return {items,scanned,truncated:truncated||expired(),groups:Object.fromEntries(groupVisuals),
+    viewport_size:{width:innerWidth,height:innerHeight,dpr:devicePixelRatio,hover_capable:matchMedia('(hover:hover)').matches,
+      pointer_coarse:matchMedia('(pointer:coarse)').matches,scroll_x:scrollX,scroll_y:scrollY}};
 }
 """
 
@@ -286,6 +352,8 @@ def discover_social(page, url, viewport, *, sample_kind="baseline", state_id=Non
             href_attribute=item["href_attribute"] if detected else None,
             has_inline_handler=item["has_inline_handler"], visible=item["visible"],
             custom_target=bool(item["target"] and not target),
+            visual=item.get('visual'), states=item.get('states'),
+            dimensions=visual_dimensions(item.get('visual')),
             icon_candidates=[{k:v for k,v in candidate.items() if k != "_payload"} for candidate in item["icons"]],
         )
         if asset_store is not None:
@@ -301,7 +369,8 @@ def discover_social(page, url, viewport, *, sample_kind="baseline", state_id=Non
     return {"route": route, "viewport": viewport, "sample_kind": sample_kind,
             "state_id": state_id, "screenshot": screenshot, "screenshot_sha256": screenshot_sha256,
             "status": "partial" if raw["truncated"] else "observed",
-            "scanned": raw["scanned"], "truncated": raw["truncated"], "items": rows}
+            "scanned": raw["scanned"], "truncated": raw["truncated"], "items": rows,
+            "viewport_size": raw.get("viewport_size"), "groups": build_groups(rows, raw.get("groups", {}))}
 
 
 def sample_social(page, url, viewport, *, cancelled=lambda: False, asset_store=None, loaded_images=None, **metadata):
@@ -323,6 +392,7 @@ def sample_social(page, url, viewport, *, cancelled=lambda: False, asset_store=N
 
 
 def combine_social(reports):
-    return {"schema_version": 1, "samples": list(reports),
+    return {"schema_version": 1, "visual_schema_version": 1, "samples": list(reports),
             "count": sum(len(r["items"]) for r in reports),
+            "responsive_comparisons": compare_samples(reports),
             "limitations": LIMITATIONS}

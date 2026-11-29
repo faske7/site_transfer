@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from .browser import context_for, origin
 from .pipeline import CaptureCancelled
 from .social_discovery import sample_social
+from .social_visual import compare_interaction
 from .social_extraction import LoadedImages
 from .screenshot_quality import inspect_png
 from .page_readiness import wait_ready, check_cancelled
@@ -229,6 +230,8 @@ def capture_state(browser, viewport, expected, root: Path, state, cancelled=lamb
             raise CaptureCancelled("Capture cancelled before action")
         stage="action"
         reject_application_crash(page)
+        social_before = sample_social(page, state["url"], state["viewport"], cancelled=cancelled,
+            sample_kind="interaction_before", state_id=state["id"]) if social_enabled else None
         before,after,verified=observe(page,state,cancelled)
         reject_application_crash(page)
         result.update(before=before,after=after,expectation_verified=verified)
@@ -278,6 +281,8 @@ def capture_state(browser, viewport, expected, root: Path, state, cancelled=lamb
                       sha256=hashlib.sha256(target.read_bytes()).hexdigest(),
                       before=before,after=after,expectation_verified=verified)
         if social_report is not None:
+            social_report["interaction_action"] = state["action"]
+            social_report["interaction_comparison"] = compare_interaction(social_before, social_report)
             result["social_discovery"] = social_report
     except CaptureCancelled:
         if target is not None:
