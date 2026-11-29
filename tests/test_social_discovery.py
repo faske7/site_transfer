@@ -56,6 +56,8 @@ def test_failure_and_cancellation():
             raise RuntimeError("SECRET")
     report = sample_social(Broken(), "https://example.org/", "desktop")
     assert report["status"] == "unavailable" and "SECRET" not in str(report)
+    assert report["sample_kind"] == "baseline" and report["state_id"] is None
+    assert report["screenshot"] is None and report["screenshot_sha256"] is None
     with pytest.raises(CaptureCancelled):
         sample_social(Broken(), "https://example.org/", "desktop", cancelled=lambda: True)
     assert combine_social([report])["count"] == 0

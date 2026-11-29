@@ -386,7 +386,9 @@ def sample_social(page, url, viewport, *, cancelled=lambda: False, asset_store=N
         raise
     except Exception:
         # Do not leak Playwright messages, markup or destination parameters.
-        result = {"route": _route(url), "viewport": viewport, **metadata,
+        result = {"route": _route(url), "viewport": viewport,
+                  "sample_kind": "baseline", "state_id": None, "screenshot": None,
+                  "screenshot_sha256": None, **metadata,
                   "status": "unavailable", "reason": "social_discovery_failed",
                   "scanned": 0, "truncated": False, "items": []}
     if cancelled():

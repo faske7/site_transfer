@@ -13,6 +13,8 @@ MAX_ATTEMPTS = 3
 
 def create(job_id, project_id, pipeline=False):
     with connect() as conn:
+        # Match the approval editor lock before creating a new active stage.
+        conn.execute("SELECT id FROM projects WHERE id=%s FOR UPDATE",(project_id,)).fetchone()
         return conn.execute("""
             INSERT INTO capture_jobs (id, project_id, pipeline_enabled, kit_status)
             VALUES (%s,%s,%s,%s) RETURNING *
@@ -97,6 +99,8 @@ def request_cancel(project_id,job_id):
 def retry_capture(project_id,job_id):
     # The original row and filesystem root are never reused. Unique parent prevents forks.
     with connect() as conn:
+        # Match the approval editor lock before creating a new active stage.
+        conn.execute("SELECT id FROM projects WHERE id=%s FOR UPDATE",(project_id,)).fetchone()
         previous=conn.execute("""
             SELECT * FROM capture_jobs WHERE project_id=%s AND id=%s FOR UPDATE
         """,(project_id,job_id)).fetchone()
@@ -115,6 +119,8 @@ def retry_capture(project_id,job_id):
 
 def request_kit(project_id,job_id):
     with connect() as conn:
+        # Match the approval editor lock before creating a new active stage.
+        conn.execute("SELECT id FROM projects WHERE id=%s FOR UPDATE",(project_id,)).fetchone()
         return conn.execute("""
             UPDATE capture_jobs SET kit_status='pending',kit_info='{}',dispatch_attempts=0,
                 dispatch_after=now(),updated_at=now()

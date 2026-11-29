@@ -246,8 +246,9 @@ def selected_files(manifest):
     files.update(interaction_files(manifest))
     files.update(device_files(manifest))
     files.update(timeline_files(manifest))
-    from .social_handoff import selected_social_manifest
-    files.update(selected_social_manifest(manifest))
+    if any(k in manifest for k in ("social_discovery_manifest","social_discovery_sha256","social_discovery_count")):
+        from .social_handoff import selected_social_manifest
+        files.update(selected_social_manifest(manifest))
     return files
 
 
