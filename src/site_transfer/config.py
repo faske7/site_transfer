@@ -69,6 +69,20 @@ def validate_config(config: object) -> dict:
     names = [v["name"] for v in config.get("viewports", [])]
     if len(names) != len(set(names)):
         raise ConfigError("Viewport names must be unique")
+    lifecycle = consent.get("lifecycle", {})
+    if lifecycle.get("enabled"):
+        if not consent.get("enabled") or not consent.get("banner_selector"):
+            raise ConfigError("Lifecycle requires enabled preflight and reviewed banner selector")
+        if not set(lifecycle["viewports"]).issubset(set(names or ["desktop", "mobile"])):
+            raise ConfigError("Lifecycle references unknown viewport")
+        selectors = [c["selector"] for c in lifecycle["categories"]]
+        if len(selectors) != len(set(selectors)):
+            raise ConfigError("Lifecycle category selectors must be unique")
+        for url in lifecycle.get("optional_scripts", []):
+            _validate_url(url)
+            parsed = urlsplit(url)
+            if parsed.query or parsed.port not in (None, 80 if parsed.scheme == "http" else 443):
+                raise ConfigError("Optional script URLs must omit query and use default ports")
     scenarios = config.get("interactions", {}).get("scenarios", [])
     if scenarios:
         from .discovery import seed_routes
