@@ -20,6 +20,7 @@ FIXTURES = {"text": "Synthetic test", "email": "test@example.invalid",
 LIMITATIONS = [
     "Offline after shared preflight; server-backed outcomes are not verified.",
     "Only reviewed controls; no submission, authentication, payment or navigation clicks.",
+    "Native filter controls must be outside forms; only declared option indexes and checkbox booleans.",
     "Navigation links are observed against declared seed paths, not followed.",
     "Loading/error selectors are sampled; unobserved transient states remain unknown.",
     "Screenshots require review for sensitive content; no field values read into JSON.",
@@ -101,6 +102,34 @@ def _safe_form_action(page, step):
     # No field value, label, validation message or HTML retained.
     return {"valid": handle.evaluate("el=>el.validity.valid"),
             "value_missing": handle.evaluate("el=>el.validity.valueMissing")}
+
+
+def _filter_control(page, step):
+    from .interaction_capture import unique_target, SkippedState
+    handle = unique_target(page, step["selector"])
+    kind = handle.evaluate("""el => {
+        if (!el.isConnected || el.getRootNode()!==document ||
+            el.matches(':disabled,[readonly],[aria-disabled="true"]') ||
+            el.closest('form,a,[role=link],[contenteditable],iframe,object,embed')) return null;
+        const marker=[el.id,el.name,el.getAttribute('aria-label'),el.className].join(' ');
+        if (/cookie|consent|password|token|secret|payment|checkout|auth|login|subscribe/i.test(marker)) return null;
+        if (el.localName==='select' && !el.multiple) return 'select';
+        if (el.localName==='input' && el.type==='checkbox') return 'checkbox';
+        return null;
+    }""")
+    if not handle.is_visible():
+        raise SkippedState("Filter control not visible")
+    if step["action"] == "select_option" and kind == "select":
+        index = step["option_index"]
+        allowed = handle.evaluate("(el,i)=>!!el.options[i] && !el.options[i].disabled && !el.options[i].closest('optgroup[disabled]')", index)
+        if not allowed:
+            raise SkippedState("Reviewed option unavailable")
+        handle.select_option(index=index, timeout=2000)
+        return {"selected_index": handle.evaluate("el=>el.selectedIndex")}
+    if step["action"] == "set_checked" and kind == "checkbox":
+        handle.set_checked(step["checked"], timeout=2000)
+        return {"checked": handle.is_checked()}
+    raise SkippedState("Unsupported or unsafe native filter control")
 
 
 def _inspect_link(page, step, expected):
@@ -189,6 +218,13 @@ def observe_sequence(page, state, root, expected, result, verify_location,
             if state["kind"] != "form":
                 raise SkippedState("Form fixture requires declared form sequence")
             record["field_state"] = _safe_form_action(page, step)
+        elif action in ("select_option", "set_checked"):
+            if state["kind"] != "filters":
+                raise SkippedState("Native filter actions require declared filter sequence")
+            record["filter_state"] = _filter_control(page, step)
+            if (action == "select_option" and record["filter_state"]["selected_index"] != step["option_index"] or
+                    action == "set_checked" and record["filter_state"]["checked"] != step["checked"]):
+                raise StateFailure("filter_state_not_observed", "Requested native filter state not observed")
         elif action == "inspect_link":
             record["link"] = _inspect_link(page, step, expected)
             if not record["link"]["declared_destination_matched"]:
