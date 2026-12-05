@@ -244,6 +244,16 @@
                   "minimum": 500,
                   "maximum": 3000,
                   "default": 800
+                },
+                "necessary_scripts": {
+                  "type": "array",
+                  "maxItems": 48,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "pattern": "^https?://[^\\s?#]+$"
+                  }
                 }
               },
               "allOf": [
