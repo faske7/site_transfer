@@ -5,6 +5,7 @@ metadata values, source code, screenshots, raw selector strings or URL lists.
 """
 from collections import Counter
 import json
+import re
 
 from .pages import stable_id
 
@@ -41,6 +42,7 @@ class Graph:
         self.selected = selected
         self.files = {}
         self.gaps = []
+        self.gap_ids = set()
         self.tasks = []
 
     def ref(self, name, pointer=None):
@@ -58,7 +60,7 @@ class Graph:
         if item.get("status") != "captured":
             return None
         path = item["path"]
-        if self.selected.get(path) != item["sha256"]:
+        if path not in self.selected or self.selected[path] != item["sha256"]:
             raise ValueError("Handoff image checksum differs from selection")
         return self.ref(path)
 
@@ -76,7 +78,8 @@ class Graph:
                 "scope": scope, "code": code, "evidence": evidence,
                 "blocked_task_ids": [task] if task and blocking else [],
                 "blocking": blocking}
-        if not any(g["id"]==item["id"] for g in self.gaps):
+        if item["id"] not in self.gap_ids:
+            self.gap_ids.add(item["id"])
             self.gaps.append(item)
         return item["id"]
 
@@ -179,6 +182,7 @@ def behavior_graph(g, report):
             record=g.ref(INTERACTIONS,f"/states/{i}/sequence_observations/{j}") if seen else None
             images={phase:g.image(image) for phase,image in (seen or {}).get("images",{}).items()}
             complete=(seen is not None and seen.get("status")=="observed" and
+                      all(v is True for v in seen.get("assertions",{}).values()) and
                       images.get("before") is not None and images.get("after") is not None and
                       all(images.values()))
             status="blocked" if prior_blocked or not complete else "review_required"
@@ -266,7 +270,10 @@ def validate_graph(graph, reports, selected):
         raise ValueError("Duplicate transfer graph identity")
     for item in catalog.values():
         path=item["path"]
-        if not path.startswith(PREFIX) or path[len(PREFIX):] not in selected or selected[path[len(PREFIX):]]!=item["sha256"]:
+        if (not path.startswith(PREFIX) or path[len(PREFIX):] not in selected or
+                selected[path[len(PREFIX):]]!=item["sha256"] or
+                not re.fullmatch(r"[a-f0-9]{64}", item["sha256"] or "")):
+
             raise ValueError("Invalid transfer evidence catalog")
     def walk(value):
         if isinstance(value, dict):
@@ -349,6 +356,12 @@ def export_transfer(job,reports,selected,derived):
         "5. Test target behavior and visual parity; update CONTEXT.md. No merge or publication implied.",
         "", "## PR-20 task counts", "",
         f"- Review required: {counts['review_required']}", f"- Blocked: {counts['blocked']}",
+        "", "## Evidence access (optional jq, no network)", "",
+        "Select one scope without loading the entire graph into agent context:",
+        "```sh",
+        "jq '{tasks: [.tasks[] | select(.scope == \"cookie\")], gaps: [.gaps[] | select(.scope == \"cookie\")]}' "+GRAPH,
+        "```", "",
+        "Use the graph evidence catalog to resolve referenced IDs; read the pointed-to record only.",
         "", "No target implementation or acceptance results are claimed.","",
     ]
     missing=["# Missing evidence — selected reference extensions","",
