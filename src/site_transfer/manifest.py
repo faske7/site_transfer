@@ -395,7 +395,9 @@ def build_kit(config, job, root, output):
         from .handoff.social_export import export_social_integration
         derived.update(export_social_integration(bundle_from_verified(job, entries, reports, selected)))
     from .handoff.transfer_export import export_transfer
-    transfer_files, transfer_summary = export_transfer(job, reports, selected, derived)
+    # Include actual verified digests even for legacy registry entries without a recorded hash.
+    verified_hashes = {name: checksum for name, _, _, checksum in entries}
+    transfer_files, transfer_summary = export_transfer(job, reports, verified_hashes, derived)
     derived.update(transfer_files)
     check_kit_size(sum(size for _, _, size, _ in entries) + sum(map(len, derived.values())))
     with TemporaryDirectory() as directory:
@@ -426,8 +428,10 @@ def build_kit(config, job, root, output):
                          "See design/reference/capture-manifest.json for coverage and gaps. "
                          "No target implementation or visual comparison has been verified.\n")
         if transfer_summary is not None:
+            # Place the compact entry point before the legacy evidence order.
+            task.write_text(task.read_text(encoding="utf-8").replace("Use screenshots and computed design observations first; do not repeat browser capture unless a specific gap requires it.", "Use the compact PR-20 handoff first. Never repeat reference capture in Codex; request narrowly scoped missing evidence from Studio."), encoding="utf-8")
             with task.open("a", encoding="utf-8") as handle:
-                handle.write("\n## PR-20 handoff — start here\nRead docs/handoff/IMPLEMENTATION_PLAN.md, MISSING_EVIDENCE.md and design/reference/handoff/transfer-integration.json. The graph contains stable task and evidence IDs, dependencies and exact JSON pointers. Read only the evidence needed by the current task. Do not repeat reference capture in Codex. Review required tasks and do not execute blocked tasks. Preserve existing backend and infrastructure unless explicitly requested. Test and update CONTEXT.md.\n")
+                handle.write("\n## PR-20 handoff — start here\nRead docs/handoff/IMPLEMENTATION_PLAN.md and docs/handoff/MISSING_EVIDENCE.md, then select the relevant scope in design/reference/handoff/transfer-integration.json. The graph contains stable task and evidence IDs, dependencies and exact JSON pointers. Read only the evidence needed by the current task. Do not repeat reference capture in Codex. Review required tasks and do not execute blocked tasks. Preserve existing backend and infrastructure unless explicitly requested. Test and update CONTEXT.md.\n")
             with (docs / "CONTEXT.md").open("a", encoding="utf-8") as handle:
                 handle.write("\nPR-20 handoff: docs/handoff/IMPLEMENTATION_PLAN.md and MISSING_EVIDENCE.md; graph design/reference/handoff/transfer-integration.json. Observed reference evidence is not target acceptance.\n")
         if "original-assets.json" in reports:
