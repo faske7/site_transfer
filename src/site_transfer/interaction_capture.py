@@ -168,7 +168,7 @@ def observe(page, state, cancelled=lambda:False, *, target_guard=None, deadline=
     return before,after,verified
 
 
-def capture_state(browser, viewport, expected, root: Path, state, cancelled=lambda:False, *, consent_config=None, social_enabled=False, social_store=None):
+def capture_state(browser, viewport, expected, root: Path, state, cancelled=lambda:False, *, consent_config=None, social_enabled=False, social_store=None, original_store=None):
     if cancelled():
         raise CaptureCancelled("Capture cancelled before interaction")
     result=dict(state)
@@ -188,6 +188,8 @@ def capture_state(browser, viewport, expected, root: Path, state, cancelled=lamb
     try:
         context=context_for(browser,viewport,expected,network_gate=gate)
         page=context.new_page()
+        if original_store is not None:
+            original_store.attach(page, state["url"], state["viewport"], "interaction:"+state["id"])
         social_loaded = LoadedImages(page) if social_store is not None and social_store.approvals else None
         def close_popup(popup):
             popups.append(True)
