@@ -89,9 +89,10 @@ def validate_config(config: object) -> dict:
                 raise ConfigError("Script classification must be unique")
             classified.add(key)
     scenarios = config.get("interactions", {}).get("scenarios", [])
-    if scenarios:
+    sequences = config.get("interactions", {}).get("sequences", [])
+    if scenarios or sequences:
         from .discovery import seed_routes
-        ids = [s["id"] for s in scenarios]
+        ids = [s["id"] for s in scenarios + sequences]
         if len(ids) != len(set(ids)):
             raise ConfigError("Interaction scenario IDs must be unique")
         if not config["interactions"].get("enabled", True):
@@ -102,11 +103,22 @@ def validate_config(config: object) -> dict:
         except ValueError as exc:
             raise ConfigError("Interaction scenarios require default HTTP(S) ports") from exc
         allowed_routes = {urlsplit(url).path or "/" for url in routes}
-        for scenario in scenarios:
+        for scenario in scenarios + sequences:
             if scenario["route"] not in allowed_routes:
                 raise ConfigError("Interaction scenario route must be an explicit seed within the capture limit")
             if not set(scenario.get("viewports", allowed_views)).issubset(allowed_views):
                 raise ConfigError("Interaction scenario references an unknown viewport")
+    if sequences:
+        from .behavior_sequence import MAX_ATTEMPTS, MAX_ACTIONS
+        if (sum(len(s["viewports"]) for s in sequences) > MAX_ATTEMPTS or
+                sum(len(s["steps"]) * len(s["viewports"]) for s in sequences) > MAX_ACTIONS):
+            raise ConfigError("Behavior sequence budget exceeded")
+        for sequence in sequences:
+            for step in sequence["steps"]:
+                if step["action"] == "fill_fixture" and sequence["kind"] != "form":
+                    raise ConfigError("Synthetic fixture requires form sequence")
+                if step["action"] == "inspect_link" and step["destination"] not in allowed_routes:
+                    raise ConfigError("Navigation destination must be an explicit seed within the capture limit")
     timeline = config.get("scroll_timeline", {})
     if timeline.get("enabled", False):
         from .discovery import seed_routes
