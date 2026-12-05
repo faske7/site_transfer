@@ -66,7 +66,7 @@ class Graph:
 
     def task(self, scope, key, status, refs, depends=(), acceptance=()):
         item = {"id": stable_id("TR", self.run_id, scope, key),
-                "scope": scope, "status": status, "evidence": refs,
+                "scope": scope, "key": key, "status": status, "evidence": refs,
                 "depends_on": list(depends), "acceptance": list(acceptance)}
         self.tasks.append(item)
         return item["id"]
@@ -98,19 +98,19 @@ def cookie_graph(g, manifest):
         if index is not None:
             artifact = manifest["artifacts"][index]
             after = g.image(dict(artifact, status="captured"))
-        task = g.task("cookie", f"baseline-{i}", "review_required" if before else "blocked",
+        task = g.task("cookie", f"baseline-{i}", "review_required" if before and after else "blocked",
                       [ref]+[x for x in (before,after) if x], [foundation],
                       ("Compare captured banner and prepared baseline at recorded viewport.",
                        "Prepared baseline is not an immediate post-click screenshot."))
         if not before:
             g.gap("cookie", f"baseline-{i}", "banner_before_missing", [ref], task)
         if not after:
-            g.gap("cookie", f"baseline-{i}", "prepared_baseline_missing", [ref], task, False)
+            g.gap("cookie", f"baseline-{i}", "prepared_baseline_missing", [ref], task)
         for code in sorted(set(row.get("not_verified", []))):
             # Baseline limitations are not a claim that lifecycle failed.
             g.gap("cookie", f"baseline-{i}", "baseline_only:"+code, [ref], task, False)
         rows.append({"record": ref, "before": before, "prepared_baseline": after,
-                     "task_id": task, "kind": "baseline"})
+                     "task_id": task, "kind": "baseline", "viewport":row["viewport"]})
     groups = {}
     for i,row in enumerate(manifest.get("cookie_lifecycle", [])):
         ref = g.ref(CAPTURE, f"/cookie_lifecycle/{i}")
@@ -139,13 +139,22 @@ def cookie_graph(g, manifest):
                 g.gap("cookie", f"branch-{i}-{phase}", "phase_not_observed", [ref], task)
         if not complete:
             g.gap("cookie", f"branch-{i}", "branch_incomplete", [ref], task)
-        if row.get("network_status") != "no_declared_optional_request_observed":
-            g.gap("cookie", f"branch-{i}", "negative_request_check_not_established", [ref], task, False)
+        # UI observation and optional-script evidence are independent tasks.
+        network_ok = row.get("network_status") == "no_declared_optional_request_observed"
+        network_task = g.task("cookie", f"branch-{i}-network",
+            "review_required" if network_ok and complete else "blocked", [ref], [task],
+            ("Validate target optional-script gating independently of sampled reference requests.",
+             "Do not infer execution or tracking prevention from network silence."))
+        if not network_ok:
+            g.gap("cookie", f"branch-{i}", "negative_request_check_not_established", [ref], network_task)
+        if not complete:
+            g.gap("cookie", f"branch-{i}", "network_prerequisite_incomplete", [ref], network_task)
         if row.get("storage_metadata_status") != "sampled_when_available" or not any(
                 c.get("present") for s in observed for c in s.get("cookies", [])):
             g.gap("cookie", f"branch-{i}", "expiry_metadata_unavailable", [ref], task, False)
         rows.append({"kind":"lifecycle","branch":branch,"record":ref,"phases":phases,
-                     "task_id":task,"ui_complete":complete,"network_status":row.get("network_status","unknown")})
+                     "task_id":task,"network_task_id":network_task,"viewport":row["viewport"],
+                     "ui_complete":complete,"network_status":row.get("network_status","unknown")})
     for j, (group, branches) in enumerate(sorted(groups.items())):
         for branch in PHASES:
             if branch not in branches:
@@ -211,6 +220,7 @@ def behavior_graph(g, report):
         if state.get("status")!="captured":
             g.gap("behavior",f"sequence-{i}","sequence_final_state_incomplete",[ref],previous,False)
         result.append({"record":ref,"status":state["status"],"kind":state.get("kind","other"),
+                       "scenario_id":state["id"],"viewport":state["viewport"],
                        "steps":steps,"review_task_id":base})
     g.gap("behavior","scope","server_outcomes_unverified",[g.ref(INTERACTIONS)],blocking=False)
     return result
