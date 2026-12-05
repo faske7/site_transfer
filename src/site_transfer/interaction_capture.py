@@ -103,13 +103,13 @@ def unique_target(page, selector):
     return handle
 
 
-def observe(page, state, cancelled=lambda:False):
+def observe(page, state, cancelled=lambda:False, *, target_guard=None, deadline=None):
     action=state["action"]
     before={"scroll_y":page.evaluate("() => scrollY")}
     if action=="scroll":
         diagnostics=PerformanceDiagnostics()
         engine=ScrollEngine(page,cancelled,mobile=state["width"]<600,diagnostics=diagnostics)
-        report=engine.scroll_to(state["scroll_y"],state["wait_ms"],monotonic()+12)
+        report=engine.scroll_to(state["scroll_y"],state["wait_ms"],min(monotonic()+12, deadline) if deadline is not None else monotonic()+12)
         report["performance"]=diagnostics.report()
         before=report.pop("before")
         after=report.pop("after")
@@ -129,6 +129,8 @@ def observe(page, state, cancelled=lambda:False):
         if action=="hover" and not page.evaluate("() => matchMedia('(hover: hover)').matches"):
             raise SkippedState("Hover unavailable on this viewport")
         handle=unique_target(page,state["selector"])
+        if target_guard is not None:
+            target_guard(handle)
         before["target"]=handle.evaluate(TARGET_JS)
         if not before["target"]["visible"]:
             raise SkippedState("Target not visible")
@@ -327,7 +329,7 @@ def capture_state(browser, viewport, expected, root: Path, state, cancelled=lamb
             result.update(status="failed",reason="Interaction "+code,failure_stage=stage,code=code)
     finally:
         if context is not None:
-            if state["action"] in ("scroll","sequence"):
+            if page is not None and state["action"] in ("scroll","sequence"):
                 release_dom_cache(page)
             context.close()
     result["blocked_requests"]=gate["blocked"]
