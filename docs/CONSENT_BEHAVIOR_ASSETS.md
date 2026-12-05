@@ -1,0 +1,43 @@
+# PR-20 — Consent, Behavior & Authorized Files Intelligence
+
+Status: **draft / stage 20.1 only**. Base main cca54c55652fcbdbc7b082da625ce89c66189300.
+The existing Capture → Reference Kit pipeline remains authoritative. No second collector.
+
+## Stages and gates
+
+| Stage | Scope | Status |
+|---|---|---|
+| 20.1 | Opt-in pre-click consent screenshot and existing baseline linkage; schema, ZIP, tests | Implemented, execution pending |
+| 20.2 | Consent lifecycle: independent accept/reject/category branches; reopen, withdraw, reload/revisit; safe storage metadata and bounded script observations | TODO |
+| 20.3 | Declared multi-step desktop/mobile behavior including keyboard, menus, tabs, filters, modals, gallery, form fixtures, loading/error evidence | TODO |
+| 20.4 | Authorized original files from existing observed responses; provenance, permissions, dependency and byte/hash manifest, deduplication | TODO |
+| 20.5 | Handoff integration, compact scenario graph, missing evidence, ZIP integrity, GUI review as needed | TODO |
+| 20.6 | Full regression and authorized live acceptance | TODO |
+
+Dependencies: 20.2 builds on 20.1; 20.3 and 20.4 extend existing interaction and asset systems respectively; 20.5 requires 20.2–20.4; 20.6 requires 20.5. Keep this PR draft until the full acceptance gate passes.
+
+## 20.1 evidence contract
+
+Set browser.cookie_consent.enabled=true and capture_evidence=true in a new project config; choose a reviewed preflight strategy, preferably reject_optional. Existing projects remain unchanged. Capture on the first seed route only, at most four configured viewports. The existing preflight invokes a bounded screenshot callback after checking the selected control and before clicking. It rechecks the same root and control after the callback; no retries of the click. Screenshot budget at most 1500ms within the original deadline. No additional visits or scrolls for the new snapshot.
+
+The capture-manifest.json cookie_evidence array records route, viewport, strategy, outcome, code, before screenshot status/path/SHA-256/quality, after_baseline_index (or null), after_kind and explicit not_verified gaps. The prepared baseline follows existing readiness/scrolling, not an immediate post-click image. A missing before screenshot is a recorded error; absence of recognized banner does not establish absence of CMP. Export only registered PNG paths under design/reference/screenshots/cookie-consent/, using existing selected-run verification and byte limits; recheck new image bytes at packaging. Do not treat a dismissed banner as proof of stored consent or tracking prevention.
+
+No cookie values, storage state, raw headers, authorization, network payloads or browser profiles added. No asset download or additional interaction permission introduced. Screenshots still need human review for sensitive content.
+
+## Remaining implementation requirements
+
+- 20.2: explicit authorized CMP controls and route/viewport scope. Fresh ephemeral contexts per branch; revisit within the same branch without exporting storage. Observe only safe redacted metadata, category states and expiry duration when evidenced. Distinguish no observed request from proof no optional script executed; unknown classification or observation gaps cannot pass. Do not loosen public proxy or post-load interaction guard. Accept-all requires explicit approval. Record unsupported CMPs and test denial, persistence, reopen, withdrawal and late-loading behavior.
+- 20.3: use existing interaction capture and scroll engine; explicit bounded scenario sequences, before/action/after evidence, semantic assertions and keyboard navigation. Use synthetic form fixtures and block actual submission, payment, account and data mutations. Preserve legacy behavior. Unknown loading/error or state transitions are gaps.
+- 20.4: extend existing asset inventory and social provenance approach. Explicit authorization before redistribution; do not infer rights from accessibility. Collect only permitted public originals actually needed by declared pages/states, without authenticated fetches. No secrets, private files, signed URL query values or arbitrary executable archives. Manifest per item: safe source identifier, local path, MIME, size, SHA-256, dependencies, permission/status and omission reason. Content-addressed deduplication, bounded reads and aggregate limits; revalidate rights and hashes at export, including cached ZIP policy. CSS/JS/fonts/media/docs need their own safe content and dependency policy; never silently substitute an original.
+- 20.5: extend existing handoff models and selected evidence verification; keep screenshots under design/reference/screenshots/ and explicit gaps in handoff docs, no duplicate capture or silent inference. Codex uses own target consent values, not reference storage. No automatic publication.
+- 20.6: test declared desktop/mobile scenarios on a specifically authorized reference, check fresh visit, reject, reload/revisit and withdrawal, and verify declared ZIP entries and SHA-256, old kit exports and prior capture immutability. Include skipped/unsupported cases in the report. No merge before user verification.
+
+## Verification
+
+Local checkout failed DNS resolving github.com; repository edits via authenticated GitHub API. No pytest, real browser, Docker, full ZIP regression or live authorized capture was run in this environment. New tests are authored, not verified. First local step:
+```sh
+python -m pip install -e '.[dev,server,capture]'
+python -m pytest tests/test_cookie_evidence.py tests/test_cookie_consent.py -v
+python -m pytest -v
+```
+A specifically authorized live reference and actual reviewed selectors must be supplied before live acceptance.
