@@ -20,6 +20,7 @@ from .social_extraction import SocialAssetStore, LoadedImages
 from .pipeline import CaptureCancelled
 from .reliable_capture import capture_png, QualityFailure
 from .cookie_consent import handle_cookie_consent, consent_unresolved, consent_quality
+from .cookie_evidence import capture_before, GAPS as CONSENT_GAPS
 from .scroll_timeline import capture_timeline, LIMITATIONS as TIMELINE_LIMITATIONS
 from urllib.parse import urlsplit
 
@@ -64,6 +65,8 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
     done = 0
     timeout = min(config.get("browser", {}).get("timeout_ms", 30000), 30000)
     consent_config = config.get("browser", {}).get("cookie_consent", {})
+    consent_evidence_enabled = consent_config.get("capture_evidence", False)
+    consent_entries = []
 
     timeline_options=config.get("scroll_timeline",{})
     timeline_enabled=timeline_options.get("enabled",False)
@@ -75,6 +78,8 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
         data = {"routes": list(routes), "artifacts": list(artifacts), "errors": list(errors),
                 "completed": done, "total": len(routes) * len(views),
                 "capture_quality_version": 1, "capture_quality": list(capture_quality)}
+        if consent_evidence_enabled:
+            data["cookie_evidence"] = list(consent_entries)
         if measurements or interactions:
             data["design_reports"] = [{k: v for k, v in entry.items() if k != "summary"} for entry in design_entries]
             data["design_tokens"] = "design-tokens.json"
@@ -127,6 +132,12 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                     raise CaptureCancelled('Capture cancelled at viewport boundary')
                 baseline_index = None
                 consent = None
+                evidence = consent_evidence_enabled and index == 0
+                before = {"status":"unavailable","code":"no_verified_preclick_state"}
+                def snapshot_before(budget):
+                    before.update(capture_before(page, root, url, viewport["name"], budget, cancelled))
+                    if before["status"] == "captured":
+                        before.pop("code", None)
                 context = context_for(browser, viewport, expected)
                 try:
                     page = context.new_page()
@@ -134,7 +145,10 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                     response = page.goto(url, wait_until="domcontentloaded", timeout=timeout)
                     if response is None or response.status >= 400 or origin(page.url) != expected:
                         raise ValueError("Page failed or redirected outside source origin")
-                    consent = handle_cookie_consent(page, expected, consent_config, cancelled)
+                    if evidence:
+                        consent = handle_cookie_consent(page, expected, consent_config, cancelled, before_click=snapshot_before)
+                    else:
+                        consent = handle_cookie_consent(page, expected, consent_config, cancelled)
                     if consent_unresolved(consent):
                         errors.append({"url":url,"viewport":viewport["name"],"stage":"cookie_consent",
                                        "code":consent["code"],"error":"Cookie consent: "+consent["code"]})
@@ -219,6 +233,17 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                     errors.append({"url": url, "viewport": viewport["name"], "stage":"capture", "code":code, "error":"Page load or capture failed"})
                 finally:
                     context.close()
+                if evidence:
+                    result = consent or {}
+                    consent_entries.append({"url":url,"viewport":viewport["name"],
+                        "strategy":result.get("strategy",consent_config.get("strategy","reject_optional")),
+                        "outcome":result.get("status","not_attempted"),
+                        "code":result.get("code","capture_failed"),"before":before,
+                        "after_baseline_index":baseline_index,"after_kind":"prepared_baseline_not_immediate",
+                        "not_verified":list(CONSENT_GAPS)})
+                    if before["status"] != "captured":
+                        errors.append({"url":url,"viewport":viewport["name"],"stage":"cookie_evidence",
+                                       "code":before["code"],"error":"Pre-click cookie screenshot unavailable"})
                 done += 1
                 record()
                 if viewport["name"] in timeline_profiles and (urlsplit(url).path or "/") in timeline_routes:
