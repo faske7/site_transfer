@@ -408,6 +408,12 @@ def pipeline_kit(project_id: UUID, job_id: UUID):
             if project is None:
                 raise ValueError("Project missing")
             require_current_grants(item,run_root(project_id,job_id),project["config"])
+        if any(k in item["manifest"] for k in ("original_asset_manifest", "original_asset_sha256")):
+            from site_transfer.original_assets import require_current_grants as require_original_grants
+            project=db.get_project(project_id)
+            if project is None:
+                raise ValueError("Project missing")
+            require_original_grants(item,run_root(project_id,job_id),project["config"])
         name=item["kit_info"].get("path","reference-kit.zip")
         if name!="reference-kit.zip":
             parts=Path(name).parts
