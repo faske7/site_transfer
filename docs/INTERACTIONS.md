@@ -85,3 +85,5 @@ PR-16 scroll states use bounded wheel steps through ScrollEngine. Offline gate u
 
 ## PR-18 — guarded scroll lazy loading
 Supersedes the earlier blanket offline rule for scroll only. After consent/readiness, scroll keeps the existing guarded public GET/HEAD network transport, rejects main-frame navigation requests, retains popup/navigation checks and submit/click protection. Click, hover and focus remain offline. Reports include network_mode (guarded_scroll or offline). Recognizable short top-level Next.js client-side application error screens fail with application_crash; console noise and iframe text alone do not trigger this heuristic. It is not a universal application health detector. GET requests can have side effects; trusted authorized references only, existing proxy limitations apply. No coordinate or action-budget changes. Regression tests and real capture acceptance pending.
+
+PR-20 draft: multi-step behavior capture is planned, not implemented. Existing single-action restrictions remain in force. See [PR-20 scope](CONSENT_BEHAVIOR_ASSETS.md).
