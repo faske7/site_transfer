@@ -480,6 +480,496 @@
               }
             ]
           }
+        },
+        "sequences": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "route",
+              "kind",
+              "viewports",
+              "steps"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$"
+              },
+              "route": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048,
+                "pattern": "^/(?!/)[^?#\\\\\\s]*$"
+              },
+              "kind": {
+                "enum": [
+                  "navigation",
+                  "menu",
+                  "tabs",
+                  "filters",
+                  "modal",
+                  "gallery",
+                  "form",
+                  "keyboard",
+                  "scroll",
+                  "other"
+                ]
+              },
+              "viewports": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 4,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]+$"
+                }
+              },
+              "steps": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 8,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "action"
+                  ],
+                  "properties": {
+                    "action": {
+                      "enum": [
+                        "click",
+                        "hover",
+                        "focus",
+                        "scroll",
+                        "key",
+                        "fill_fixture",
+                        "inspect_link",
+                        "observe"
+                      ]
+                    },
+                    "selector": {
+                      "type": "string",
+                      "maxLength": 160,
+                      "pattern": "^(?:[.#][A-Za-z_][A-Za-z0-9_-]*|\\[data-testid=\"[A-Za-z0-9_-]+\"\\])$"
+                    },
+                    "scroll_y": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 10000
+                    },
+                    "wait_ms": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1500
+                    },
+                    "key": {
+                      "enum": [
+                        "Tab",
+                        "Shift+Tab",
+                        "Escape",
+                        "ArrowLeft",
+                        "ArrowRight",
+                        "ArrowUp",
+                        "ArrowDown",
+                        "Home",
+                        "End"
+                      ]
+                    },
+                    "fixture": {
+                      "enum": [
+                        "text",
+                        "email",
+                        "number",
+                        "empty"
+                      ]
+                    },
+                    "destination": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2048,
+                      "pattern": "^/(?!/)[^?#\\\\\\s]*$"
+                    },
+                    "expect_visible": {
+                      "type": "string",
+                      "maxLength": 160,
+                      "pattern": "^(?:[.#][A-Za-z_][A-Za-z0-9_-]*|\\[data-testid=\"[A-Za-z0-9_-]+\"\\])$"
+                    },
+                    "expect_hidden": {
+                      "type": "string",
+                      "maxLength": 160,
+                      "pattern": "^(?:[.#][A-Za-z_][A-Za-z0-9_-]*|\\[data-testid=\"[A-Za-z0-9_-]+\"\\])$"
+                    },
+                    "expect_focus": {
+                      "type": "string",
+                      "maxLength": 160,
+                      "pattern": "^(?:[.#][A-Za-z_][A-Za-z0-9_-]*|\\[data-testid=\"[A-Za-z0-9_-]+\"\\])$"
+                    },
+                    "expect_invalid": {
+                      "type": "string",
+                      "maxLength": 160,
+                      "pattern": "^(?:[.#][A-Za-z_][A-Za-z0-9_-]*|\\[data-testid=\"[A-Za-z0-9_-]+\"\\])$"
+                    },
+                    "loading_selector": {
+                      "type": "string",
+                      "maxLength": 160,
+                      "pattern": "^(?:[.#][A-Za-z_][A-Za-z0-9_-]*|\\[data-testid=\"[A-Za-z0-9_-]+\"\\])$"
+                    },
+                    "error_selector": {
+                      "type": "string",
+                      "maxLength": 160,
+                      "pattern": "^(?:[.#][A-Za-z_][A-Za-z0-9_-]*|\\[data-testid=\"[A-Za-z0-9_-]+\"\\])$"
+                    },
+                    "expect_loading": {
+                      "type": "boolean"
+                    },
+                    "expect_error": {
+                      "type": "boolean"
+                    }
+                  },
+                  "allOf": [
+                    {
+                      "if": {
+                        "properties": {
+                          "action": {
+                            "const": "click"
+                          }
+                        }
+                      },
+                      "then": {
+                        "required": [
+                          "selector"
+                        ],
+                        "not": {
+                          "anyOf": [
+                            {
+                              "required": [
+                                "scroll_y"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "key"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "fixture"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "destination"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "action": {
+                            "const": "hover"
+                          }
+                        }
+                      },
+                      "then": {
+                        "required": [
+                          "selector"
+                        ],
+                        "not": {
+                          "anyOf": [
+                            {
+                              "required": [
+                                "scroll_y"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "key"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "fixture"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "destination"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "action": {
+                            "const": "focus"
+                          }
+                        }
+                      },
+                      "then": {
+                        "required": [
+                          "selector"
+                        ],
+                        "not": {
+                          "anyOf": [
+                            {
+                              "required": [
+                                "scroll_y"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "key"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "fixture"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "destination"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "action": {
+                            "const": "scroll"
+                          }
+                        }
+                      },
+                      "then": {
+                        "required": [
+                          "scroll_y"
+                        ],
+                        "not": {
+                          "anyOf": [
+                            {
+                              "required": [
+                                "selector"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "key"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "fixture"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "destination"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "action": {
+                            "const": "key"
+                          }
+                        }
+                      },
+                      "then": {
+                        "required": [
+                          "key"
+                        ],
+                        "not": {
+                          "anyOf": [
+                            {
+                              "required": [
+                                "selector"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "scroll_y"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "fixture"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "destination"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "action": {
+                            "const": "fill_fixture"
+                          }
+                        }
+                      },
+                      "then": {
+                        "required": [
+                          "selector",
+                          "fixture"
+                        ],
+                        "not": {
+                          "anyOf": [
+                            {
+                              "required": [
+                                "scroll_y"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "key"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "destination"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "action": {
+                            "const": "inspect_link"
+                          }
+                        }
+                      },
+                      "then": {
+                        "required": [
+                          "selector",
+                          "destination"
+                        ],
+                        "not": {
+                          "anyOf": [
+                            {
+                              "required": [
+                                "scroll_y"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "key"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "fixture"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "action": {
+                            "const": "observe"
+                          }
+                        }
+                      },
+                      "then": {
+                        "required": [],
+                        "not": {
+                          "anyOf": [
+                            {
+                              "required": [
+                                "selector"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "scroll_y"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "key"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "fixture"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "destination"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "required": [
+                          "expect_loading"
+                        ],
+                        "properties": {
+                          "expect_loading": {
+                            "const": true
+                          }
+                        }
+                      },
+                      "then": {
+                        "required": [
+                          "loading_selector"
+                        ]
+                      }
+                    },
+                    {
+                      "if": {
+                        "required": [
+                          "expect_error"
+                        ],
+                        "properties": {
+                          "expect_error": {
+                            "const": true
+                          }
+                        }
+                      },
+                      "then": {
+                        "required": [
+                          "error_selector"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
         }
       }
     },
