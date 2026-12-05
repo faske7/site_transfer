@@ -117,6 +117,8 @@ def validate_config(config: object) -> dict:
             for step in sequence["steps"]:
                 if step["action"] == "fill_fixture" and sequence["kind"] != "form":
                     raise ConfigError("Synthetic fixture requires form sequence")
+                if step["action"] in ("select_option", "set_checked") and sequence["kind"] != "filters":
+                    raise ConfigError("Native filter controls require filter sequence")
                 if step["action"] == "inspect_link" and step["destination"] not in allowed_routes:
                     raise ConfigError("Navigation destination must be an explicit seed within the capture limit")
     timeline = config.get("scroll_timeline", {})
