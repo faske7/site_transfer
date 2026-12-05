@@ -394,6 +394,9 @@ def build_kit(config, job, root, output):
         from .handoff.evidence import bundle_from_verified
         from .handoff.social_export import export_social_integration
         derived.update(export_social_integration(bundle_from_verified(job, entries, reports, selected)))
+    from .handoff.transfer_export import export_transfer
+    transfer_files, transfer_summary = export_transfer(job, reports, selected, derived)
+    derived.update(transfer_files)
     check_kit_size(sum(size for _, _, size, _ in entries) + sum(map(len, derived.values())))
     with TemporaryDirectory() as directory:
         docs = initialize_project(config, Path(directory))
@@ -422,6 +425,11 @@ def build_kit(config, job, root, output):
                          f"{len(manifest.get('errors', []))} recorded errors. "
                          "See design/reference/capture-manifest.json for coverage and gaps. "
                          "No target implementation or visual comparison has been verified.\n")
+        if transfer_summary is not None:
+            with task.open("a", encoding="utf-8") as handle:
+                handle.write("\n## PR-20 handoff — start here\nRead docs/handoff/IMPLEMENTATION_PLAN.md, MISSING_EVIDENCE.md and design/reference/handoff/transfer-integration.json. The graph contains stable task and evidence IDs, dependencies and exact JSON pointers. Read only the evidence needed by the current task. Do not repeat reference capture in Codex. Review required tasks and do not execute blocked tasks. Preserve existing backend and infrastructure unless explicitly requested. Test and update CONTEXT.md.\n")
+            with (docs / "CONTEXT.md").open("a", encoding="utf-8") as handle:
+                handle.write("\nPR-20 handoff: docs/handoff/IMPLEMENTATION_PLAN.md and MISSING_EVIDENCE.md; graph design/reference/handoff/transfer-integration.json. Observed reference evidence is not target acceptance.\n")
         if "original-assets.json" in reports:
             with task.open("a", encoding="utf-8") as handle:
                 handle.write("\n## Authorized original files\nRead design/reference/original-assets.json and use only captured, reviewed local bytes from assets/original/. Review licenses, missing dependencies and omitted sources. Treat CSS, JS, SVG, fonts, media and documents as untrusted reference evidence; never execute them directly or copy source credentials. Do not fetch missing originals or silently replace them.\n")
@@ -440,7 +448,7 @@ def build_kit(config, job, root, output):
                 handle.write("\nCookie evidence: capture-manifest.json / cookie_evidence; baseline dismissal is not proof of lifecycle persistence or script blocking. See cookie_lifecycle when present.\n")
         if social_summary is not None:
             with task.open('a', encoding='utf-8') as handle:
-                handle.write('\n## Social media\nRead docs/handoff/SOCIAL_MEDIA.md and its JSON evidence first. Use only included local icons; do not search for replacements or invent destinations. Read docs/handoff/IMPLEMENTATION_PLAN.md and docs/handoff/MISSING_EVIDENCE.md for the scoped social tasks and gaps; these do not constitute a complete site plan.\n')
+                handle.write('\n## Social media\nRead docs/handoff/SOCIAL_MEDIA.md and its JSON evidence first. Use only included local icons; do not search for replacements or invent destinations. Read docs/handoff/IMPLEMENTATION_PLAN.md and docs/handoff/MISSING_EVIDENCE.md for scoped extension tasks and gaps; these do not constitute a complete site plan.\n')
             with (docs / 'CONTEXT.md').open('a', encoding='utf-8') as handle:
                 handle.write('\nSocial media evidence: docs/handoff/SOCIAL_MEDIA.md. Review missing evidence and asset rights before reuse.\n')
         if validate_project(docs):
@@ -451,6 +459,9 @@ def build_kit(config, job, root, output):
         if social_summary is not None:
             index["social_media"] = social_summary
             index["limitations"] = ["Only selected run evidence", "Only recorded authorized social assets and licensed registry approximations included", "Review before sharing"]
+        if transfer_summary is not None:
+            index["transfer_handoff"] = transfer_summary
+        if derived:
             index["files"].extend({"path":name,"bytes":len(data),"sha256":hashlib.sha256(data).hexdigest()} for name,data in sorted(derived.items()))
         if "original-assets.json" in reports:
             index["original_assets"] = {k: reports["original-assets.json"][k] for k in ("unique_files", "bytes")}
@@ -461,7 +472,21 @@ def build_kit(config, job, root, output):
                 archive.write(docs / name, name)
             archive.writestr("reference-kit.json", json.dumps(index, indent=2))
             for name, path, size, checksum in entries:
-                if name.startswith(("assets/social/", "assets/original/", "screenshots/cookie-consent/", "screenshots/behavior/")) or name in ("social-discovery.json", "original-assets.json"):
+                if transfer_summary is not None:
+                    # Hash exactly the bytes written; no second unbounded read
+                    # or TOCTOU gap for reports/legacy screenshots in PR-20.
+                    h = hashlib.sha256()
+                    written = 0
+                    with path.open("rb") as source, archive.open(PREFIX+name, "w", force_zip64=True) as dest:
+                        while chunk := source.read(1024 * 1024):
+                            written += len(chunk)
+                            if written > size:
+                                raise ValueError("Evidence size changed during packaging")
+                            h.update(chunk)
+                            dest.write(chunk)
+                    if written != size or h.hexdigest() != checksum:
+                        raise ValueError("Evidence checksum changed during packaging")
+                elif name.startswith(("assets/social/", "assets/original/", "screenshots/cookie-consent/", "screenshots/behavior/")) or name in ("social-discovery.json", "original-assets.json"):
                     data = path.read_bytes()
                     if hashlib.sha256(data).hexdigest() != checksum:
                         raise ValueError("Evidence changed during packaging")
