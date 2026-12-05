@@ -1,6 +1,6 @@
 # PR-20 — Consent, Behavior & Authorized Files Intelligence
 
-Status: **draft / stage 20.1 only**. Base main cca54c55652fcbdbc7b082da625ce89c66189300.
+Status: **draft / stages 20.1–20.2**. Base main cca54c55652fcbdbc7b082da625ce89c66189300.
 The existing Capture → Reference Kit pipeline remains authoritative. No second collector.
 
 ## Stages and gates
@@ -8,7 +8,7 @@ The existing Capture → Reference Kit pipeline remains authoritative. No second
 | Stage | Scope | Status |
 |---|---|---|
 | 20.1 | Opt-in pre-click consent screenshot and existing baseline linkage; schema, ZIP, tests | Implemented, execution pending |
-| 20.2 | Consent lifecycle: independent accept/reject/category branches; reopen, withdraw, reload/revisit; safe storage metadata and bounded script observations | TODO |
+| 20.2 | Consent lifecycle: independent accept/reject/category branches; reopen, withdraw, reload/revisit; safe storage metadata and bounded script observations | Implemented within documented scope; execution pending |
 | 20.3 | Declared multi-step desktop/mobile behavior including keyboard, menus, tabs, filters, modals, gallery, form fixtures, loading/error evidence | TODO |
 | 20.4 | Authorized original files from existing observed responses; provenance, permissions, dependency and byte/hash manifest, deduplication | TODO |
 | 20.5 | Handoff integration, compact scenario graph, missing evidence, ZIP integrity, GUI review as needed | TODO |
@@ -24,9 +24,13 @@ The capture-manifest.json cookie_evidence array records route, viewport, strateg
 
 No cookie values, storage state, raw headers, authorization, network payloads or browser profiles added. No asset download or additional interaction permission introduced. Screenshots still need human review for sensitive content.
 
+## 20.2 implementation
+
+See COOKIE_CONSENT.md for configuration and limitations. Reuses the existing browser, context guard, consent handler and screenshot writer; no independent crawler. First seed only, at most two selected viewports, three ephemeral contexts each, 60-second cooperative branch budget. Cookie lifecycle rows are embedded in capture-manifest.json; all screenshots use registered fixed paths and existing ZIP hash checks. Branches with failed assertions or inconclusive negative script observations contribute capture errors. UI observations and network results are separate; neither proves script execution. Mixed-category script mapping, inline scripts, real-time retention, automatic action reloads, complex CMPs and tracking completeness remain gaps. Tests authored, not executed; live acceptance pending.
+
 ## Remaining implementation requirements
 
-- 20.2: explicit authorized CMP controls and route/viewport scope. Fresh ephemeral contexts per branch; revisit within the same branch without exporting storage. Observe only safe redacted metadata, category states and expiry duration when evidenced. Distinguish no observed request from proof no optional script executed; unknown classification or observation gaps cannot pass. Do not loosen public proxy or post-load interaction guard. Accept-all requires explicit approval. Record unsupported CMPs and test denial, persistence, reopen, withdrawal and late-loading behavior.
+- 20.2 acceptance and remaining gaps: explicit authorized CMP controls and route/viewport scope. Fresh ephemeral contexts per branch; revisit within the same branch without exporting storage. Observe only safe redacted metadata, category states and expiry duration when evidenced. Distinguish no observed request from proof no optional script executed; unknown classification or observation gaps cannot pass. Do not loosen public proxy or post-load interaction guard. Accept-all requires explicit approval. Record unsupported CMPs and test denial, persistence, reopen, withdrawal and late-loading behavior.
 - 20.3: use existing interaction capture and scroll engine; explicit bounded scenario sequences, before/action/after evidence, semantic assertions and keyboard navigation. Use synthetic form fixtures and block actual submission, payment, account and data mutations. Preserve legacy behavior. Unknown loading/error or state transitions are gaps.
 - 20.4: extend existing asset inventory and social provenance approach. Explicit authorization before redistribution; do not infer rights from accessibility. Collect only permitted public originals actually needed by declared pages/states, without authenticated fetches. No secrets, private files, signed URL query values or arbitrary executable archives. Manifest per item: safe source identifier, local path, MIME, size, SHA-256, dependencies, permission/status and omission reason. Content-addressed deduplication, bounded reads and aggregate limits; revalidate rights and hashes at export, including cached ZIP policy. CSS/JS/fonts/media/docs need their own safe content and dependency policy; never silently substitute an original.
 - 20.5: extend existing handoff models and selected evidence verification; keep screenshots under design/reference/screenshots/ and explicit gaps in handoff docs, no duplicate capture or silent inference. Codex uses own target consent values, not reference storage. No automatic publication.
@@ -37,7 +41,7 @@ No cookie values, storage state, raw headers, authorization, network payloads or
 Local checkout failed DNS resolving github.com; repository edits via authenticated GitHub API. No pytest, real browser, Docker, full ZIP regression or live authorized capture was run in this environment. New tests are authored, not verified. First local step:
 ```sh
 python -m pip install -e '.[dev,server,capture]'
-python -m pytest tests/test_cookie_evidence.py tests/test_cookie_consent.py -v
+python -m pytest tests/test_cookie_evidence.py tests/test_cookie_consent.py tests/test_cookie_lifecycle.py -v
 python -m pytest -v
 ```
 A specifically authorized live reference and actual reviewed selectors must be supplied before live acceptance.
