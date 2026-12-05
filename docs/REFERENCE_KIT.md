@@ -15,3 +15,5 @@ Verification:
 Homepage desktop timeline sequences may include horizontal-panorama.png and horizontal-storyboard.png, each with source frame provenance and SHA256. The storyboard is a discrete overview, not a continuous page; use original frames for animation. See [Horizontal Homepage Capture](HORIZONTAL_HOMEPAGE_CAPTURE.md).
 
 PR-20.1 draft: cookie_evidence in capture-manifest.json may register a pre-click viewport PNG under screenshots/cookie-consent/ and link a prepared baseline. Export uses existing selected-run hash and path verification; new PNG bytes rechecked at packaging. No cookie storage values or new original asset downloads. Full consent lifecycle and asset/behavior expansion pending; see [PR-20](CONSENT_BEHAVIOR_ASSETS.md).
+
+PR-20.2 draft: cookie_lifecycle in capture-manifest.json registers fixed-phase viewport PNGs under screenshots/cookie-consent/lifecycle/ with exact SHA-256; existing selected evidence and ZIP byte limits apply. The generated TASK.md points to UI checks and inconclusive network evidence. No cookie values exported. Full regression pending.
