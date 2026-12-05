@@ -85,3 +85,37 @@ PR-16 scroll states use bounded wheel steps through ScrollEngine. Offline gate u
 
 ## PR-18 — guarded scroll lazy loading
 Supersedes the earlier blanket offline rule for scroll only. After consent/readiness, scroll keeps the existing guarded public GET/HEAD network transport, rejects main-frame navigation requests, retains popup/navigation checks and submit/click protection. Click, hover and focus remain offline. Reports include network_mode (guarded_scroll or offline). Recognizable short top-level Next.js client-side application error screens fail with application_crash; console noise and iframe text alone do not trigger this heuristic. It is not a universal application health detector. GET requests can have side effects; trusted authorized references only, existing proxy limitations apply. No coordinate or action-budget changes. Regression tests and real capture acceptance pending.
+
+## PR-20.3 — Advanced Behavior Intelligence (draft)
+
+Add optional `interactions.sequences` to the existing project config. Legacy `scenarios` remain unchanged. Review every route, selector and control before capture; use only authorized public references. Example fragment:
+
+```json
+{
+  "interactions": {
+    "enabled": true,
+    "sequences": [
+      {
+        "id": "menu-flow",
+        "route": "/",
+        "kind": "menu",
+        "viewports": ["desktop", "mobile"],
+        "steps": [
+          {"action": "click", "selector": "#menu", "expect_visible": "#panel"},
+          {"action": "key", "key": "Escape", "expect_hidden": "#panel"}
+        ]
+      }
+    ]
+  }
+}
+```
+
+Each sequence uses the existing capture_state session, consent preflight, readiness, offline gate, navigation/popup guards and scroll engine. A fresh context per sequence/viewport, ordered steps in that context, no replay. Explicit seed routes and viewports only. IDs unique across legacy and new scenarios. At most six sequences, 12 sequence/viewport attempts, 48 total declared step attempts, eight steps per sequence, cooperative 60-second action-stage budget. Initial navigation/preflight and final legacy-compatible screenshot are outside that action-stage budget. Old single-step limits unchanged.
+
+Kinds describe intent, not auto-discovered functionality: navigation, menu, tabs, filters, modal, gallery, form, keyboard, scroll, other. Actions: click, hover, focus, scroll (existing engine), key (Tab, Shift+Tab, Escape, arrows, Home, End), observe, inspect_link (declared same-origin seed destination, no actual click), fill_fixture (form kind only; fixed synthetic text/email/number/empty, no arbitrary user input), select_option (filters kind, option_index 0–99), set_checked (filters kind, boolean checked). Native filters must be outside forms. Unsupported controls, unsafe targets, authentication, submission, payment and cookie consent actions remain excluded. All sequence actions, including scroll, remain offline; server-backed filtering, lazy resources and backend outcomes are not guaranteed. Do not treat guards as a hostile-site sandbox.
+
+Per step optional expect_visible, expect_hidden, expect_focus, expect_invalid; loading_selector/error_selector for bounded observations with optional expect_loading/expect_error; wait_ms 0–1500. Ambiguous selectors cannot satisfy visibility assertions. A missing transient is not proof it never occurred. UI errors observed offline may be artifacts of the offline policy, not production behavior. No synthetic server errors or payments.
+
+The existing interaction-manifest.json gains sequence_version and sequence_observations. Each attempted step records action, order, status, assertion results and before/loading/error/after images when available. Later unattempted steps remain in the declared steps array. On failure, retain previously recorded evidence, not a successful final-state claim. Phase PNGs are registered under design/reference/screenshots/behavior/<viewport>/<id>/<step>-<phase>.png with SHA-256; the existing final-state screenshot remains in interactions/<viewport>/<id>.png. No field values, raw network payloads or HTML in new step JSON. Screenshots still require privacy review. Studio per-step gallery is deferred to handoff/UI work. No new API/DB migration.
+
+Run `python -m pytest tests/test_behavior_sequence.py tests/test_interaction_capture.py -v`, then full regression. Local execution and authorized live acceptance are pending.

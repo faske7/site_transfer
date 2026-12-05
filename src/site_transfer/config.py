@@ -57,19 +57,48 @@ def validate_config(config: object) -> dict:
         # Do not echo entire values; configuration must not contain secrets.
         raise ConfigError(f"Invalid configuration at {location} ({error.validator})")
     _validate_url(config["source"]["url"])
+    consent = config.get("browser", {}).get("cookie_consent", {})
+    if consent.get("capture_evidence") and (not consent.get("enabled") or consent.get("strategy") == "disabled"):
+        raise ConfigError("Cookie evidence requires enabled cookie consent preflight")
     approvals = config.get("assets", {}).get("social_original_approvals", [])
     digests = [entry["sha256"] for entry in approvals]
     if len(digests) != len(set(digests)):
         raise ConfigError("Social original approvals must have unique SHA-256 values")
     if any(not entry["attribution"].strip() or any(ord(c) < 32 or ord(c) == 127 for c in entry["attribution"]) for entry in approvals):
         raise ConfigError("Social original attribution must be nonempty single-line text")
+    if config.get("assets", {}).get("original_files", {}).get("enabled"):
+        from .original_assets import validate_grants
+        try:
+            validate_grants(config)
+        except ValueError as exc:
+            raise ConfigError("Invalid original asset authorization or scope") from exc
     names = [v["name"] for v in config.get("viewports", [])]
     if len(names) != len(set(names)):
         raise ConfigError("Viewport names must be unique")
+    lifecycle = consent.get("lifecycle", {})
+    if lifecycle.get("enabled"):
+        if not consent.get("enabled") or not consent.get("banner_selector") or consent.get("strategy") == "disabled":
+            raise ConfigError("Lifecycle requires enabled preflight and reviewed banner selector")
+        if not set(lifecycle["viewports"]).issubset(set(names or ["desktop", "mobile"])):
+            raise ConfigError("Lifecycle references unknown viewport")
+        selectors = [c["selector"] for c in lifecycle["categories"]]
+        if len(selectors) != len(set(selectors)):
+            raise ConfigError("Lifecycle category selectors must be unique")
+        classified = set()
+        for url in lifecycle.get("optional_scripts", []) + lifecycle.get("necessary_scripts", []):
+            _validate_url(url)
+            parsed = urlsplit(url)
+            if parsed.query or parsed.port not in (None, 80 if parsed.scheme == "http" else 443):
+                raise ConfigError("Script URLs must omit query and use default ports")
+            key = (parsed.scheme, parsed.hostname.lower(), parsed.path or "/")
+            if key in classified:
+                raise ConfigError("Script classification must be unique")
+            classified.add(key)
     scenarios = config.get("interactions", {}).get("scenarios", [])
-    if scenarios:
+    sequences = config.get("interactions", {}).get("sequences", [])
+    if scenarios or sequences:
         from .discovery import seed_routes
-        ids = [s["id"] for s in scenarios]
+        ids = [s["id"] for s in scenarios + sequences]
         if len(ids) != len(set(ids)):
             raise ConfigError("Interaction scenario IDs must be unique")
         if not config["interactions"].get("enabled", True):
@@ -80,11 +109,24 @@ def validate_config(config: object) -> dict:
         except ValueError as exc:
             raise ConfigError("Interaction scenarios require default HTTP(S) ports") from exc
         allowed_routes = {urlsplit(url).path or "/" for url in routes}
-        for scenario in scenarios:
+        for scenario in scenarios + sequences:
             if scenario["route"] not in allowed_routes:
                 raise ConfigError("Interaction scenario route must be an explicit seed within the capture limit")
             if not set(scenario.get("viewports", allowed_views)).issubset(allowed_views):
                 raise ConfigError("Interaction scenario references an unknown viewport")
+    if sequences:
+        from .behavior_sequence import MAX_ATTEMPTS, MAX_ACTIONS
+        if (sum(len(s["viewports"]) for s in sequences) > MAX_ATTEMPTS or
+                sum(len(s["steps"]) * len(s["viewports"]) for s in sequences) > MAX_ACTIONS):
+            raise ConfigError("Behavior sequence budget exceeded")
+        for sequence in sequences:
+            for step in sequence["steps"]:
+                if step["action"] == "fill_fixture" and sequence["kind"] != "form":
+                    raise ConfigError("Synthetic fixture requires form sequence")
+                if step["action"] in ("select_option", "set_checked") and sequence["kind"] != "filters":
+                    raise ConfigError("Native filter controls require filter sequence")
+                if step["action"] == "inspect_link" and step["destination"] not in allowed_routes:
+                    raise ConfigError("Navigation destination must be an explicit seed within the capture limit")
     timeline = config.get("scroll_timeline", {})
     if timeline.get("enabled", False):
         from .discovery import seed_routes

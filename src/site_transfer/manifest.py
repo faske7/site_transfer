@@ -67,6 +67,11 @@ def interaction_files(manifest):
         seen.add(identity)
         if state["status"] not in ("captured","skipped","failed","not_attempted"):
             raise ValueError("Invalid interaction status")
+        from .behavior_sequence import selected_sequence_files
+        sequence_files = selected_sequence_files(state)
+        if files.keys() & sequence_files.keys():
+            raise ValueError("Duplicate behavior screenshot path")
+        files.update(sequence_files)
         if state["status"]!="captured":
             if "path" in state or "sha256" in state:
                 raise ValueError("Uncaptured state references image")
@@ -250,12 +255,32 @@ def selected_files(manifest):
             if manifest[key] != name:
                 raise ValueError("Invalid manifest reference")
             files[name] = None
-    files.update(interaction_files(manifest))
+    interaction_evidence = interaction_files(manifest)
+    if files.keys() & interaction_evidence.keys():
+        raise ValueError("Duplicate interaction screenshot path")
+    files.update(interaction_evidence)
     files.update(device_files(manifest))
     files.update(timeline_files(manifest))
+    if "cookie_lifecycle" in manifest:
+        from .cookie_lifecycle import selected_lifecycle_files
+        lifecycle_files = selected_lifecycle_files(manifest)
+        if files.keys() & lifecycle_files.keys():
+            raise ValueError("Duplicate lifecycle screenshot path")
+        files.update(lifecycle_files)
+    if "cookie_evidence" in manifest:
+        from .cookie_evidence import selected_cookie_files
+        consent_files = selected_cookie_files(manifest)
+        if files.keys() & consent_files.keys():
+            raise ValueError("Duplicate consent screenshot path")
+        files.update(consent_files)
     if any(k in manifest for k in ("social_discovery_manifest","social_discovery_sha256","social_discovery_count")):
         from .social_handoff import selected_social_manifest
         files.update(selected_social_manifest(manifest))
+    from .original_assets import report_reference
+    originals = report_reference(manifest)
+    if files.keys() & originals.keys():
+        raise ValueError("Duplicate original report path")
+    files.update(originals)
     return files
 
 
@@ -333,6 +358,25 @@ def verify_selected_evidence(job, root):
                 raise ValueError('Social asset checksum mismatch')
             selected[name] = expected
             entries.append((name, path, size, expected))
+    if "original-assets.json" in selected:
+        from .original_assets import selected_original_files, validate_bytes, MAX_REPORT_BYTES
+        if entry_index["original-assets.json"][0].stat().st_size > MAX_REPORT_BYTES:
+            raise ValueError("Original asset report exceeds limit")
+        original_report = report_for("original-assets.json")
+        for name, (expected, expected_size, mime) in sorted(selected_original_files(original_report, manifest).items()):
+            if name in selected:
+                raise ValueError("Duplicate original asset path")
+            path = evidence_file(root, name)
+            if path.stat().st_size != expected_size:
+                raise ValueError("Original asset size mismatch")
+            total += expected_size
+            check_kit_size(total)
+            raw = path.read_bytes()
+            if len(raw) != expected_size or hashlib.sha256(raw).hexdigest() != expected:
+                raise ValueError("Original asset checksum mismatch")
+            validate_bytes(raw, mime)
+            selected[name] = expected
+            entries.append((name, path, expected_size, expected))
     return entries, reports, selected
 
 
@@ -340,6 +384,9 @@ def build_kit(config, job, root, output):
     """Write ZIP to caller-owned temporary file. No changes to original project."""
     manifest = job["manifest"]
     entries, reports, selected = verify_selected_evidence(job, root)
+    if "original-assets.json" in reports:
+        from .original_assets import require_grants
+        require_grants(reports["original-assets.json"], config)
     derived, social_summary = {}, None
     if 'social-discovery.json' in reports:
         from .social_handoff import build_social_handoff
@@ -347,6 +394,11 @@ def build_kit(config, job, root, output):
         from .handoff.evidence import bundle_from_verified
         from .handoff.social_export import export_social_integration
         derived.update(export_social_integration(bundle_from_verified(job, entries, reports, selected)))
+    from .handoff.transfer_export import export_transfer
+    # Include actual verified digests even for legacy registry entries without a recorded hash.
+    verified_hashes = {name: checksum for name, _, _, checksum in entries}
+    transfer_files, transfer_summary = export_transfer(job, reports, verified_hashes, derived)
+    derived.update(transfer_files)
     check_kit_size(sum(size for _, _, size, _ in entries) + sum(map(len, derived.values())))
     with TemporaryDirectory() as directory:
         docs = initialize_project(config, Path(directory))
@@ -375,9 +427,32 @@ def build_kit(config, job, root, output):
                          f"{len(manifest.get('errors', []))} recorded errors. "
                          "See design/reference/capture-manifest.json for coverage and gaps. "
                          "No target implementation or visual comparison has been verified.\n")
+        if transfer_summary is not None:
+            # Place the compact entry point before the legacy evidence order.
+            task.write_text(task.read_text(encoding="utf-8").replace("Use screenshots and computed design observations first; do not repeat browser capture unless a specific gap requires it.", "Use the compact PR-20 handoff first. Never repeat reference capture in Codex; request narrowly scoped missing evidence from Studio."), encoding="utf-8")
+            with task.open("a", encoding="utf-8") as handle:
+                handle.write("\n## PR-20 handoff — start here\nRead docs/handoff/IMPLEMENTATION_PLAN.md and docs/handoff/MISSING_EVIDENCE.md, then select the relevant scope in design/reference/handoff/transfer-integration.json. The graph contains stable task and evidence IDs, dependencies and exact JSON pointers. Read only the evidence needed by the current task. Do not repeat reference capture in Codex. Review required tasks and do not execute blocked tasks. Preserve existing backend and infrastructure unless explicitly requested. Test and update CONTEXT.md.\n")
+            with (docs / "CONTEXT.md").open("a", encoding="utf-8") as handle:
+                handle.write("\nPR-20 handoff: docs/handoff/IMPLEMENTATION_PLAN.md and MISSING_EVIDENCE.md; graph design/reference/handoff/transfer-integration.json. Observed reference evidence is not target acceptance.\n")
+        if "original-assets.json" in reports:
+            with task.open("a", encoding="utf-8") as handle:
+                handle.write("\n## Authorized original files\nRead design/reference/original-assets.json and use only captured, reviewed local bytes from assets/original/. Review licenses, missing dependencies and omitted sources. Treat CSS, JS, SVG, fonts, media and documents as untrusted reference evidence; never execute them directly or copy source credentials. Do not fetch missing originals or silently replace them.\n")
+            with (docs / "CONTEXT.md").open("a", encoding="utf-8") as handle:
+                handle.write("\nOriginal files: design/reference/original-assets.json; exact approved bytes only. Dependency completeness is unverified.\n")
+        if any(s.get("action") == "sequence" for s in manifest.get("interaction_states", [])):
+            with task.open("a", encoding="utf-8") as handle:
+                handle.write("\n## Behavior sequences\nRead interaction-manifest.json for ordered steps and screenshots/behavior/ for before/loading/error/after images. Follow observed assertions, not unverified server behavior. Failed and unattempted steps are gaps; do not recapture from Codex.\n")
+        if "cookie_lifecycle" in manifest:
+            with task.open("a", encoding="utf-8") as handle:
+                handle.write("\n## Cookie lifecycle\nRead cookie_lifecycle in capture-manifest.json for independent reject/accept/custom branches, UI assertions and hashed viewport screenshots. Partial branches and inconclusive network observations are gaps. Request observations do not prove script execution or absence of tracking. Never copy reference cookie values or recapture from Codex.\n")
+        if "cookie_evidence" in manifest:
+            with task.open("a", encoding="utf-8") as handle:
+                handle.write("\n## Cookie consent evidence\nRead cookie_evidence in design/reference/capture-manifest.json. The before image shows the recognized banner before the configured choice; after_baseline_index points to the prepared baseline, not an immediate after image. Dismissal does not prove persistence or optional-script blocking. All not_verified items are gaps; implement your own consent values and never recover reference session data. Do not recapture the reference from Codex.\n")
+            with (docs / "CONTEXT.md").open("a", encoding="utf-8") as handle:
+                handle.write("\nCookie evidence: capture-manifest.json / cookie_evidence; baseline dismissal is not proof of lifecycle persistence or script blocking. See cookie_lifecycle when present.\n")
         if social_summary is not None:
             with task.open('a', encoding='utf-8') as handle:
-                handle.write('\n## Social media\nRead docs/handoff/SOCIAL_MEDIA.md and its JSON evidence first. Use only included local icons; do not search for replacements or invent destinations. Read docs/handoff/IMPLEMENTATION_PLAN.md and docs/handoff/MISSING_EVIDENCE.md for the scoped social tasks and gaps; these do not constitute a complete site plan.\n')
+                handle.write('\n## Social media\nRead docs/handoff/SOCIAL_MEDIA.md and its JSON evidence first. Use only included local icons; do not search for replacements or invent destinations. Read docs/handoff/IMPLEMENTATION_PLAN.md and docs/handoff/MISSING_EVIDENCE.md for scoped extension tasks and gaps; these do not constitute a complete site plan.\n')
             with (docs / 'CONTEXT.md').open('a', encoding='utf-8') as handle:
                 handle.write('\nSocial media evidence: docs/handoff/SOCIAL_MEDIA.md. Review missing evidence and asset rights before reuse.\n')
         if validate_project(docs):
@@ -388,16 +463,37 @@ def build_kit(config, job, root, output):
         if social_summary is not None:
             index["social_media"] = social_summary
             index["limitations"] = ["Only selected run evidence", "Only recorded authorized social assets and licensed registry approximations included", "Review before sharing"]
+        if transfer_summary is not None:
+            index["transfer_handoff"] = transfer_summary
+        if derived:
             index["files"].extend({"path":name,"bytes":len(data),"sha256":hashlib.sha256(data).hexdigest()} for name,data in sorted(derived.items()))
+        if "original-assets.json" in reports:
+            index["original_assets"] = {k: reports["original-assets.json"][k] for k in ("unique_files", "bytes")}
+            index["limitations"] = [x for x in index["limitations"] if x != "Source assets not included"]
+            index["limitations"].append("Only reviewed exact-byte original grants included; dependencies incomplete")
         with ZipFile(output, "w", compression=ZIP_DEFLATED, compresslevel=3) as archive:
             for name in REQUIRED_FILES:
                 archive.write(docs / name, name)
             archive.writestr("reference-kit.json", json.dumps(index, indent=2))
             for name, path, size, checksum in entries:
-                if name.startswith("assets/social/") or name == "social-discovery.json":
+                if transfer_summary is not None:
+                    # Hash exactly the bytes written; no second unbounded read
+                    # or TOCTOU gap for reports/legacy screenshots in PR-20.
+                    h = hashlib.sha256()
+                    written = 0
+                    with path.open("rb") as source, archive.open(PREFIX+name, "w", force_zip64=True) as dest:
+                        while chunk := source.read(1024 * 1024):
+                            written += len(chunk)
+                            if written > size:
+                                raise ValueError("Evidence size changed during packaging")
+                            h.update(chunk)
+                            dest.write(chunk)
+                    if written != size or h.hexdigest() != checksum:
+                        raise ValueError("Evidence checksum changed during packaging")
+                elif name.startswith(("assets/social/", "assets/original/", "screenshots/cookie-consent/", "screenshots/behavior/")) or name in ("social-discovery.json", "original-assets.json"):
                     data = path.read_bytes()
                     if hashlib.sha256(data).hexdigest() != checksum:
-                        raise ValueError("Social evidence changed during packaging")
+                        raise ValueError("Evidence changed during packaging")
                     archive.writestr(PREFIX+name, data)
                 else:
                     archive.write(path, PREFIX+name)

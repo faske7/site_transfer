@@ -408,6 +408,12 @@ def pipeline_kit(project_id: UUID, job_id: UUID):
             if project is None:
                 raise ValueError("Project missing")
             require_current_grants(item,run_root(project_id,job_id),project["config"])
+        if any(k in item["manifest"] for k in ("original_asset_manifest", "original_asset_sha256")):
+            from site_transfer.original_assets import require_current_grants as require_original_grants
+            project=db.get_project(project_id)
+            if project is None:
+                raise ValueError("Project missing")
+            require_original_grants(item,run_root(project_id,job_id),project["config"])
         name=item["kit_info"].get("path","reference-kit.zip")
         if name!="reference-kit.zip":
             parts=Path(name).parts
@@ -417,7 +423,7 @@ def pipeline_kit(project_id: UUID, job_id: UUID):
         path=evidence_file(run_root(project_id,job_id),name)
         if digest(path)!=item["kit_info"].get("sha256"):
             raise ValueError("Checksum mismatch")
-    except (ValueError,OSError) as exc:
+    except (ValueError,OSError,KeyError,TypeError) as exc:
         raise HTTPException(status_code=409,detail="Kit integrity check failed") from exc
     return FileResponse(path,media_type="application/zip",filename=f"reference-kit-{job_id}.zip",
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
