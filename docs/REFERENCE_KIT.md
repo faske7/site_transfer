@@ -13,3 +13,5 @@ Verification:
 - Confirm original capture history is unchanged.
 
 Homepage desktop timeline sequences may include horizontal-panorama.png and horizontal-storyboard.png, each with source frame provenance and SHA256. The storyboard is a discrete overview, not a continuous page; use original frames for animation. See [Horizontal Homepage Capture](HORIZONTAL_HOMEPAGE_CAPTURE.md).
+
+PR-20.1 draft: cookie_evidence in capture-manifest.json may register a pre-click viewport PNG under screenshots/cookie-consent/ and link a prepared baseline. Export uses existing selected-run hash and path verification; new PNG bytes rechecked at packaging. No cookie storage values or new original asset downloads. Full consent lifecycle and asset/behavior expansion pending; see [PR-20](CONSENT_BEHAVIOR_ASSETS.md).
