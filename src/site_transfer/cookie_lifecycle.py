@@ -50,13 +50,15 @@ def script_key(url):
 
 
 class ScriptObserver:
-    def __init__(self, urls):
+    def __init__(self, urls, necessary=()):
         self.keys = {script_key(url): str(i + 1) for i, url in enumerate(urls)}
+        self.necessary = {script_key(url) for url in necessary}
         self.reset()
 
     def reset(self):
         self.count = 0
         self.unknown = 0
+        self.necessary_count = 0
         self.optional = {}
         self.truncated = False
 
@@ -68,17 +70,22 @@ class ScriptObserver:
             return
         self.count += 1
         try:
-            key = self.keys.get(script_key(request.url))
+            destination = script_key(request.url)
         except ValueError:
-            key = None
+            destination = None
+        key = self.keys.get(destination)
         if key is None:
-            self.unknown += 1
+            if destination in self.necessary:
+                self.necessary_count += 1
+            else:
+                self.unknown += 1
         else:
             self.optional[key] = self.optional.get(key, 0) + 1
 
     def report(self, expect_none):
         count = sum(self.optional.values())
         return {"script_requests": self.count, "unclassified": self.unknown,
+                "declared_necessary": self.necessary_count,
                 "optional_by_config_index": dict(self.optional), "truncated": self.truncated,
                 "expected_no_optional": expect_none,
                 "result": ("optional_request_observed" if count and expect_none else
@@ -157,7 +164,7 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
     row = {"url": url, "viewport": viewport["name"], "branch": branch,
            "status": "partial", "steps": [], "limitations": list(LIMITATIONS)}
     gate = {"scroll_read_only": True}
-    observer = ScriptObserver(cfg.get("optional_scripts", []))
+    observer = ScriptObserver(cfg.get("optional_scripts", []), cfg.get("necessary_scripts", []))
     context = None
     page = None
     popups = []
@@ -240,6 +247,13 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
         if not passed:
             raise LifecycleError("state_assertion_or_evidence_failed")
 
+    def pre_choice_check(_budget=None):
+        verify_location()
+        row["pre_choice_network"] = observer.report(True)
+        observer.reset()
+        if row["pre_choice_network"]["result"] == "optional_request_observed":
+            raise LifecycleError("optional_request_before_choice")
+
     def reopen(phase, desired, expect_none):
         button(cfg["reopen_root"], cfg["reopen_control"])
         snapshot(phase, expect_none=expect_none, expected_categories=desired)
@@ -266,6 +280,7 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
                     control.click(timeout=budget(2000), no_wait_after=True)
                     verify_location()
             snapshot("categories_selected", expect_none=True, expected_categories=desired)
+            pre_choice_check()
             button(cfg["preferences_root"], cfg["save_preferences"])
         else:
             # Reuse the original guarded consent handler; custom action navigation
@@ -273,7 +288,8 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
             options = dict(consent_config, strategy="accept_all" if branch == "accept" else "reject_optional",
                            detect_automatically=False, timeout_ms=budget(6000))
             options.pop("selectors", None)
-            result = handle_cookie_consent(page, expected, options, cancelled)
+            result = handle_cookie_consent(page, expected, options, cancelled, before_click=pre_choice_check)
+            row["preflight"] = {"status": result["status"], "code": result["code"]}
             if result["status"] != "dismissed":
                 raise LifecycleError("preflight_choice_unverified")
         snapshot("choice", expect_none=no_optional, banner_expected=False)
@@ -302,6 +318,13 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
     finally:
         if context is not None:
             context.close()
+    observations = [step["network"] for step in row["steps"]]
+    if "pre_choice_network" in row:
+        observations.append(row["pre_choice_network"])
+    negatives = [item for item in observations if item["expected_no_optional"]]
+    row["network_status"] = ("optional_request_observed" if any(item["result"] == "optional_request_observed" for item in negatives)
+                             else "inconclusive" if row["status"] != "observed" or not negatives or any(item["result"] == "inconclusive" for item in negatives)
+                             else "no_declared_optional_request_observed")
     return row
 
 
