@@ -24,11 +24,14 @@ def before_path(url, viewport):
 
 def capture_before(page, root, url, viewport, timeout_ms, cancelled):
     """Capture only the current viewport, without scrolling or another visit."""
+    return capture_viewport(page, root, before_path(url, viewport), timeout_ms, cancelled)
+
+
+def capture_viewport(page, root, path, timeout_ms, cancelled):
     if timeout_ms <= 0:
         return {"status": "unavailable", "code": "consent_budget_exhausted"}
     if cancelled():
         raise CaptureCancelled("Consent evidence cancelled")
-    path = before_path(url, viewport)
     target = Path(root) / path
     pending = target.with_suffix(".pending")
     original_url = page.url
