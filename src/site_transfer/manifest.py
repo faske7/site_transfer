@@ -253,6 +253,12 @@ def selected_files(manifest):
     files.update(interaction_files(manifest))
     files.update(device_files(manifest))
     files.update(timeline_files(manifest))
+    if "cookie_evidence" in manifest:
+        from .cookie_evidence import selected_cookie_files
+        consent_files = selected_cookie_files(manifest)
+        if files.keys() & consent_files.keys():
+            raise ValueError("Duplicate consent screenshot path")
+        files.update(consent_files)
     if any(k in manifest for k in ("social_discovery_manifest","social_discovery_sha256","social_discovery_count")):
         from .social_handoff import selected_social_manifest
         files.update(selected_social_manifest(manifest))
@@ -375,6 +381,11 @@ def build_kit(config, job, root, output):
                          f"{len(manifest.get('errors', []))} recorded errors. "
                          "See design/reference/capture-manifest.json for coverage and gaps. "
                          "No target implementation or visual comparison has been verified.\n")
+        if "cookie_evidence" in manifest:
+            with task.open("a", encoding="utf-8") as handle:
+                handle.write("\n## Cookie consent evidence\nRead cookie_evidence in design/reference/capture-manifest.json. The before image shows the recognized banner before the configured choice; after_baseline_index points to the prepared baseline, not an immediate after image. Dismissal does not prove persistence or optional-script blocking. All not_verified items are gaps; implement your own consent values and never recover reference session data. Do not recapture the reference from Codex.\n")
+            with (docs / "CONTEXT.md").open("a", encoding="utf-8") as handle:
+                handle.write("\nCookie evidence: capture-manifest.json / cookie_evidence; consent lifecycle and optional-script behavior are not yet verified.\n")
         if social_summary is not None:
             with task.open('a', encoding='utf-8') as handle:
                 handle.write('\n## Social media\nRead docs/handoff/SOCIAL_MEDIA.md and its JSON evidence first. Use only included local icons; do not search for replacements or invent destinations. Read docs/handoff/IMPLEMENTATION_PLAN.md and docs/handoff/MISSING_EVIDENCE.md for the scoped social tasks and gaps; these do not constitute a complete site plan.\n')
@@ -394,10 +405,10 @@ def build_kit(config, job, root, output):
                 archive.write(docs / name, name)
             archive.writestr("reference-kit.json", json.dumps(index, indent=2))
             for name, path, size, checksum in entries:
-                if name.startswith("assets/social/") or name == "social-discovery.json":
+                if name.startswith(("assets/social/", "screenshots/cookie-consent/")) or name == "social-discovery.json":
                     data = path.read_bytes()
                     if hashlib.sha256(data).hexdigest() != checksum:
-                        raise ValueError("Social evidence changed during packaging")
+                        raise ValueError("Evidence changed during packaging")
                     archive.writestr(PREFIX+name, data)
                 else:
                     archive.write(path, PREFIX+name)
