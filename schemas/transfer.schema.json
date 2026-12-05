@@ -101,6 +101,10 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "capture_evidence": {
+              "type": "boolean",
+              "default": false
+            },
             "enabled": {
               "type": "boolean",
               "default": false
