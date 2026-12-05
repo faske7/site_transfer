@@ -66,6 +66,12 @@ def validate_config(config: object) -> dict:
         raise ConfigError("Social original approvals must have unique SHA-256 values")
     if any(not entry["attribution"].strip() or any(ord(c) < 32 or ord(c) == 127 for c in entry["attribution"]) for entry in approvals):
         raise ConfigError("Social original attribution must be nonempty single-line text")
+    if config.get("assets", {}).get("original_files", {}).get("enabled"):
+        from .original_assets import validate_grants
+        try:
+            validate_grants(config)
+        except ValueError as exc:
+            raise ConfigError("Invalid original asset authorization or scope") from exc
     names = [v["name"] for v in config.get("viewports", [])]
     if len(names) != len(set(names)):
         raise ConfigError("Viewport names must be unique")
