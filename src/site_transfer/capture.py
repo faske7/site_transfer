@@ -257,9 +257,7 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                         result = capture_lifecycle(browser, context_for, viewport, expected, root, url,
                                                    consent_config, branch, cancelled)
                         lifecycle_entries.append(result)
-                        if result["status"] != "observed" or any(
-                                step["network"]["result"] == "inconclusive" and step["network"]["expected_no_optional"]
-                                for step in result["steps"]):
+                        if result["status"] != "observed" or result["network_status"] != "no_declared_optional_request_observed":
                             errors.append({"url":url,"viewport":viewport["name"],"stage":"cookie_lifecycle",
                                            "branch":branch,"code":result["code"] if result["status"] != "observed" else "network_inconclusive",
                                            "error":"Cookie lifecycle evidence incomplete or inconclusive"})
