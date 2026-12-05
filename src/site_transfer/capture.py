@@ -101,7 +101,12 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
             data["social_discovery_sha256"] = social_checkpoint["sha256"]
             data["social_discovery_count"] = sum(len(report["items"]) for report in social_reports)
         if scenario_states:
+            has_sequences = any(s["action"] == "sequence" for s in scenario_states)
             interaction_report = {"schema_version": 1, "states": list(scenario_states), "limitations": LIMITATIONS}
+            if has_sequences:
+                from .behavior_sequence import LIMITATIONS as SEQUENCE_LIMITATIONS
+                interaction_report["sequence_version"] = 1
+                interaction_report["sequence_limitations"] = SEQUENCE_LIMITATIONS
             write_json(root / "interaction-manifest.json", interaction_report)
             data["interaction_manifest"] = "interaction-manifest.json"
             data["interaction_sha256"] = hashlib.sha256((root / "interaction-manifest.json").read_bytes()).hexdigest()
