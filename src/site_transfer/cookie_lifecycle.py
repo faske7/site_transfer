@@ -24,6 +24,8 @@ MAX_REQUESTS = 10000
 BRANCH_SECONDS = 60
 LIMITATIONS = [
     "Only declared optional script URLs; unclassified scripts and inline execution are not verified.",
+    "Custom category-to-script mapping is not established; mixed choices do not prove selective script blocking.",
+    "Cookie expiry samples do not establish localStorage retention or declared retention policy.",
     "Requests are attempts, not proof of script execution or absence of tracking.",
     "Cookie metadata is sampled for reviewed names only; no values or storage state exported.",
     "Revisit uses a new page in the same ephemeral context, not browser restart.",
@@ -162,7 +164,8 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
     cfg = consent_config["lifecycle"]
     deadline = monotonic() + BRANCH_SECONDS
     row = {"url": url, "viewport": viewport["name"], "branch": branch,
-           "status": "partial", "steps": [], "limitations": list(LIMITATIONS)}
+           "status": "partial", "steps": [], "limitations": list(LIMITATIONS),
+           "storage_metadata_status": "sampled_when_available" if cfg.get("cookie_names") else "not_configured"}
     gate = {"scroll_read_only": True}
     observer = ScriptObserver(cfg.get("optional_scripts", []), cfg.get("necessary_scripts", []))
     context = None
@@ -302,6 +305,8 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
         snapshot("revisit", expect_none=no_optional, banner_expected=False)
         reopen("revisit_preferences", desired, no_optional)
         if branch == "accept":
+            row["pre_withdraw_network"] = observer.report(False)
+            observer.reset()
             button(cfg["preferences_root"], cfg["withdraw_control"])
             snapshot("withdraw", expect_none=True, banner_expected=False)
             visit(reload=True)
