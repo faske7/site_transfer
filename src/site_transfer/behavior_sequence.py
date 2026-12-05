@@ -9,7 +9,6 @@ from urllib.parse import urlsplit
 
 from .cookie_evidence import capture_viewport
 from .page_readiness import check_cancelled, remaining_ms, pause
-from .pipeline import CaptureCancelled
 
 MAX_STEPS = 8
 MAX_ATTEMPTS = 12
@@ -119,6 +118,14 @@ def _inspect_link(page, step, expected):
     return {"declared_destination_matched": matched, "navigation_performed": False}
 
 
+def sequence_target_guard(handle):
+    from .interaction_capture import SkippedState
+    if not handle.evaluate("""el=>el.isConnected && el.getRootNode()===document &&
+        !el.closest('form,a,[role=link],[contenteditable],iframe,object,embed') &&
+        !/cookie|consent|onetrust|cookiebot/i.test([el.id,el.className,el.getAttribute("aria-label"),el.innerText].join(" ").slice(0,500))"""):
+        raise SkippedState("Unsafe sequence target")
+
+
 def observe_sequence(page, state, root, expected, result, verify_location,
                      cancelled=lambda: False):
     """Run inside capture_state's guarded session; keep completed phase records."""
@@ -161,16 +168,10 @@ def observe_sequence(page, state, root, expected, result, verify_location,
         if action in ("click", "hover", "focus", "scroll"):
             # Existing scroll engine and target safety checks, with no network
             # exception for scroll inside a mixed sequence.
-            if action != "scroll":
-                handle = unique_target(page, step["selector"])
-                if not handle.evaluate("""el=>el.getRootNode()===document &&
-                        !el.closest(\'form,a,[role=link],[contenteditable],iframe,object,embed\') &&
-                        !/cookie|consent|onetrust|cookiebot/i.test([el.id,el.className,el.getAttribute("aria-label"),el.innerText].join(" ").slice(0,500))"""):
-                    raise SkippedState("Unsafe sequence target")
             legacy = dict(state, action=action, selector=step.get("selector"),
                           scroll_y=step.get("scroll_y"), expect_visible=None,
                           wait_ms=0)
-            before, after, _ = observe(page, legacy, cancelled)
+            before, after, _ = observe(page, legacy, cancelled, target_guard=sequence_target_guard, deadline=deadline)
             record.update(before=before, after=after)
         elif action == "key":
             key = step["key"]
@@ -234,6 +235,8 @@ def observe_sequence(page, state, root, expected, result, verify_location,
 
 def selected_sequence_files(state):
     if "sequence_observations" not in state:
+        if state.get("action") == "sequence" and state.get("status") == "captured":
+            raise ValueError("Missing captured sequence evidence")
         return {}
     if state.get("action") != "sequence":
         raise ValueError("Sequence evidence on legacy interaction")
