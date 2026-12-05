@@ -99,7 +99,7 @@ def cookie_graph(g, manifest):
             g.gap("cookie", f"baseline-{i}", "banner_before_missing", [ref], task)
         if not after:
             g.gap("cookie", f"baseline-{i}", "prepared_baseline_missing", [ref], task, False)
-        for code in row.get("not_verified", []):
+        for code in sorted(set(row.get("not_verified", []))):
             # Baseline limitations are not a claim that lifecycle failed.
             g.gap("cookie", f"baseline-{i}", "baseline_only:"+code, [ref], task, False)
         rows.append({"record": ref, "before": before, "prepared_baseline": after,
@@ -222,7 +222,7 @@ def original_graph(g,report):
                                 "Resolve dependencies explicitly before target integration."))
         if not captured:
             g.gap("original",f"asset-{i}","original_not_captured",[ref],task)
-        for code in row.get("issues",[]):
+        for code in sorted(set(row.get("issues",[]))):
             g.gap("original",f"asset-{i}","capture_issue:"+code,[ref],task,False)
         deps=[]
         for j,dep in enumerate(row.get("dependencies",[])):
@@ -249,6 +249,49 @@ def original_graph(g,report):
     return rows
 
 
+def validate_graph(graph, reports, selected):
+    """Validate task DAG, gap links and every generated JSON pointer offline."""
+    catalog = graph["evidence"]
+    tasks = {t["id"]:t for t in graph["tasks"]}
+    if len(tasks)!=len(graph["tasks"]) or len({g["id"] for g in graph["gaps"]})!=len(graph["gaps"]):
+        raise ValueError("Duplicate transfer graph identity")
+    for item in catalog.values():
+        path=item["path"]
+        if not path.startswith(PREFIX) or path[len(PREFIX):] not in selected or selected[path[len(PREFIX):]]!=item["sha256"]:
+            raise ValueError("Invalid transfer evidence catalog")
+    def walk(value):
+        if isinstance(value, dict):
+            if "evidence_id" in value:
+                item=catalog.get(value["evidence_id"])
+                if item is None:
+                    raise ValueError("Unresolved transfer evidence ID")
+                if "json_pointer" in value:
+                    pointer=value["json_pointer"]
+                    try:
+                        node=reports[item["path"][len(PREFIX):]]
+                        if not pointer.startswith("/"):
+                            raise ValueError("Invalid pointer")
+                        for part in pointer[1:].split("/"):
+                            part=part.replace("~1","/").replace("~0","~")
+                            node=node[int(part)] if isinstance(node,list) else node[part]
+                    except (KeyError,IndexError,TypeError,ValueError) as exc:
+                        raise ValueError("Unresolved transfer evidence pointer") from exc
+            for child in value.values():
+                walk(child)
+        elif isinstance(value,list):
+            for child in value:
+                walk(child)
+    walk(graph)
+    prior=set()
+    for task in graph["tasks"]:
+        if not set(task["depends_on"]).issubset(prior):
+            raise ValueError("Invalid transfer task order or dependency")
+        prior.add(task["id"])
+    for gap in graph["gaps"]:
+        if any(t not in tasks or tasks[t]["status"]!="blocked" for t in gap["blocked_task_ids"]):
+            raise ValueError("Invalid blocked transfer task reference")
+
+
 def build_graph(job, reports, selected):
     manifest=job["manifest"]
     if not enabled(manifest):
@@ -262,12 +305,14 @@ def build_graph(job, reports, selected):
             g.gap(scope,"coverage","scope_not_recorded",[g.ref(CAPTURE)])
     # No inferred site requirements. All implementation decisions require
     # review; incomplete evidence blocks the corresponding task.
-    return {"schema_version":1,"scope":"consent_behavior_originals","run_id":g.run_id,
+    graph = {"schema_version":1,"scope":"consent_behavior_originals","run_id":g.run_id,
             "capture_status":job["status"],"limitations":list(LIMITATIONS),
             "evidence":{eid:{"path":path,"sha256":selected[path[len(PREFIX):]]}
                         for path,eid in sorted(g.files.items())},
             "cookie":cookie,"behavior":behavior,"originals":originals,
             "tasks":g.tasks,"gaps":g.gaps}
+    validate_graph(graph, {**reports, CAPTURE:manifest}, selected)
+    return graph
 
 
 def export_transfer(job,reports,selected,derived):
