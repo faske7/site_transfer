@@ -67,6 +67,11 @@ def interaction_files(manifest):
         seen.add(identity)
         if state["status"] not in ("captured","skipped","failed","not_attempted"):
             raise ValueError("Invalid interaction status")
+        from .behavior_sequence import selected_sequence_files
+        sequence_files = selected_sequence_files(state)
+        if files.keys() & sequence_files.keys():
+            raise ValueError("Duplicate behavior screenshot path")
+        files.update(sequence_files)
         if state["status"]!="captured":
             if "path" in state or "sha256" in state:
                 raise ValueError("Uncaptured state references image")
@@ -250,7 +255,10 @@ def selected_files(manifest):
             if manifest[key] != name:
                 raise ValueError("Invalid manifest reference")
             files[name] = None
-    files.update(interaction_files(manifest))
+    interaction_evidence = interaction_files(manifest)
+    if files.keys() & interaction_evidence.keys():
+        raise ValueError("Duplicate interaction screenshot path")
+    files.update(interaction_evidence)
     files.update(device_files(manifest))
     files.update(timeline_files(manifest))
     if "cookie_lifecycle" in manifest:
@@ -387,6 +395,9 @@ def build_kit(config, job, root, output):
                          f"{len(manifest.get('errors', []))} recorded errors. "
                          "See design/reference/capture-manifest.json for coverage and gaps. "
                          "No target implementation or visual comparison has been verified.\n")
+        if any(s.get("action") == "sequence" for s in manifest.get("interaction_states", [])):
+            with task.open("a", encoding="utf-8") as handle:
+                handle.write("\n## Behavior sequences\nRead interaction-manifest.json for ordered steps and screenshots/behavior/ for before/loading/error/after images. Follow observed assertions, not unverified server behavior. Failed and unattempted steps are gaps; do not recapture from Codex.\n")
         if "cookie_lifecycle" in manifest:
             with task.open("a", encoding="utf-8") as handle:
                 handle.write("\n## Cookie lifecycle\nRead cookie_lifecycle in capture-manifest.json for independent reject/accept/custom branches, UI assertions and hashed viewport screenshots. Partial branches and inconclusive network observations are gaps. Request observations do not prove script execution or absence of tracking. Never copy reference cookie values or recapture from Codex.\n")
@@ -414,7 +425,7 @@ def build_kit(config, job, root, output):
                 archive.write(docs / name, name)
             archive.writestr("reference-kit.json", json.dumps(index, indent=2))
             for name, path, size, checksum in entries:
-                if name.startswith(("assets/social/", "screenshots/cookie-consent/")) or name == "social-discovery.json":
+                if name.startswith(("assets/social/", "screenshots/cookie-consent/", "screenshots/behavior/")) or name == "social-discovery.json":
                     data = path.read_bytes()
                     if hashlib.sha256(data).hexdigest() != checksum:
                         raise ValueError("Evidence changed during packaging")
