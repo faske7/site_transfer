@@ -20,3 +20,5 @@ Existing projects/volumes are preserved. PR-04 migration is additive. Native ARM
 PR-20.1 draft: optional pre-click consent screenshot reuses baseline context on the first seed route, with no additional navigation. See [consent, behavior and assets plan](CONSENT_BEHAVIOR_ASSETS.md).
 
 PR-20.2 draft: opt-in first-seed lifecycle branches reuse existing Chromium and guarded context factory; up to six isolated branch contexts per capture. See COOKIE_CONSENT.md for reviewed config and bounded observation limits.
+
+PR-20.3 draft: optional bounded multi-step scenarios run inside existing interaction capture contexts, offline after preflight; no additional browser engine. See INTERACTIONS.md for scope and limits.
