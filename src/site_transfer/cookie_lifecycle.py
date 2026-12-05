@@ -160,7 +160,7 @@ def _visible(page, selector):
 
 
 def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
-                      consent_config, branch, cancelled):
+                      consent_config, branch, cancelled, *, original_store=None):
     cfg = consent_config["lifecycle"]
     deadline = monotonic() + BRANCH_SECONDS
     row = {"url": url, "viewport": viewport["name"], "branch": branch,
@@ -186,6 +186,8 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
 
     def new_page():
         p = context.new_page()
+        if original_store is not None:
+            original_store.attach(p, url, viewport["name"], "cookie:"+branch)
         p.on("popup", popup)
         p.on("framenavigated", lambda frame: navigation.append(True)
              if frame == p.main_frame else None)
