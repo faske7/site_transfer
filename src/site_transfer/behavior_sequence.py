@@ -58,7 +58,7 @@ def frame_path(state, index, phase):
     if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,39}", state["id"])
             or not re.fullmatch(r"[A-Za-z0-9_-]+", state["viewport"])
             or type(index) is not int or not 1 <= index <= MAX_STEPS
-            or phase not in ("before", "loading", "after")):
+            or phase not in ("before", "loading", "error", "after")):
         raise ValueError("Invalid behavior screenshot identity")
     return f'screenshots/behavior/{state["viewport"]}/{state["id"]}/{index:02d}-{phase}.png'
 
@@ -74,7 +74,6 @@ def visibility(page, selector):
 
 
 def assertions(page, step):
-    from .interaction_capture import StateFailure
     results = {}
     for key, expected in (("expect_visible", True), ("expect_hidden", False)):
         if key in step:
@@ -162,6 +161,12 @@ def observe_sequence(page, state, root, expected, result, verify_location,
         if action in ("click", "hover", "focus", "scroll"):
             # Existing scroll engine and target safety checks, with no network
             # exception for scroll inside a mixed sequence.
+            if action != "scroll":
+                handle = unique_target(page, step["selector"])
+                if not handle.evaluate("""el=>el.getRootNode()===document &&
+                        !el.closest(\'form,a,[role=link],[contenteditable],iframe,object,embed\') &&
+                        !/cookie|consent|onetrust|cookiebot/i.test([el.id,el.className,el.getAttribute("aria-label"),el.innerText].join(" ").slice(0,500))"""):
+                    raise SkippedState("Unsafe sequence target")
             legacy = dict(state, action=action, selector=step.get("selector"),
                           scroll_y=step.get("scroll_y"), expect_visible=None,
                           wait_ms=0)
@@ -172,6 +177,12 @@ def observe_sequence(page, state, root, expected, result, verify_location,
             if key not in KEYS:
                 raise SkippedState("Unsupported keyboard action")
             # No Enter, Space, printable text or modifier shortcuts.
+            # Keyboard events must not operate links, form submit controls,
+            # editable content, or sensitive widgets other than safe Tab navigation.
+            safe = page.evaluate("""() => {const e=document.activeElement;
+                return !e || e===document.body || !e.closest(\'a,form,input,textarea,select,[contenteditable],[role=link],iframe\');}""")
+            if key not in ("Tab", "Shift+Tab", "Escape") and not safe:
+                raise SkippedState("Unsafe focused keyboard target")
             page.keyboard.press(key)
         elif action == "fill_fixture":
             if state["kind"] != "form":
@@ -200,8 +211,9 @@ def observe_sequence(page, state, root, expected, result, verify_location,
                     record["loading_observed"] = False
             if error:
                 visible = visibility(page, error)
-                if visible is True:
+                if visible is True and record["error_observed"] is not True:
                     record["error_observed"] = True
+                    record["images"]["error"] = image(index, "error")
                 elif record["error_observed"] is None and visible is False:
                     record["error_observed"] = False
             if not remaining_ms(end):
@@ -228,13 +240,24 @@ def selected_sequence_files(state):
     rows = state["sequence_observations"]
     if not isinstance(rows, list) or len(rows) > MAX_STEPS:
         raise ValueError("Invalid sequence observation count")
+    steps = state.get("steps", [])
+    if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_STEPS or len(rows) > len(steps):
+        raise ValueError("Invalid declared sequence steps")
+    if state.get("status") == "captured" and len(rows) != len(steps):
+        raise ValueError("Incomplete captured sequence")
     files = {}
     for index, row in enumerate(rows, 1):
         if type(row["index"]) is not int or row["index"] != index:
             raise ValueError("Invalid sequence step order")
+        if row.get("action") != steps[index-1].get("action") or row.get("status") not in ("observed", "failed"):
+            raise ValueError("Invalid sequence observation")
+        if state.get("status") == "captured" and row["status"] != "observed":
+            raise ValueError("Failed step in captured sequence")
         images = row["images"]
-        if not isinstance(images, dict) or len(images) > 3:
+        if not isinstance(images, dict) or len(images) > 4:
             raise ValueError("Invalid sequence image count")
+        if row["status"] == "observed" and any(images.get(p, {}).get("status") != "captured" for p in ("before", "after")):
+            raise ValueError("Incomplete observed sequence step")
         for phase, image in images.items():
             path = frame_path(state, index, phase)
             if image["status"] == "captured":
