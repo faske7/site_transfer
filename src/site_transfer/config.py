@@ -57,6 +57,9 @@ def validate_config(config: object) -> dict:
         # Do not echo entire values; configuration must not contain secrets.
         raise ConfigError(f"Invalid configuration at {location} ({error.validator})")
     _validate_url(config["source"]["url"])
+    consent = config.get("browser", {}).get("cookie_consent", {})
+    if consent.get("capture_evidence") and (not consent.get("enabled") or consent.get("strategy") == "disabled"):
+        raise ConfigError("Cookie evidence requires enabled cookie consent preflight")
     approvals = config.get("assets", {}).get("social_original_approvals", [])
     digests = [entry["sha256"] for entry in approvals]
     if len(digests) != len(set(digests)):
