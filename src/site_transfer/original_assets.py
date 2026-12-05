@@ -20,7 +20,8 @@ MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_RUN_BYTES = 128 * 1024 * 1024
 MAX_READS = 512
 MAX_READ_BYTES = 256 * 1024 * 1024
-MAX_OBSERVATIONS = 128
+MAX_OBSERVATIONS = 16
+MAX_REPORT_BYTES = 32 * 1024 * 1024
 MIMES = {
     "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp",
     "image/gif": "gif", "image/avif": "avif", "image/svg+xml": "svg",
@@ -239,8 +240,11 @@ class OriginalStore:
             self.issue(row,"unbounded_or_encoded_response")
             return
         if row["status"] == "captured":
-            # Keep provenance, but avoid reading the same approved URL repeatedly.
-            return
+            # Revalidate every accepted observation: an identical URL may
+            # serve different bytes in another state. Do not claim parity.
+            if length != row["bytes"]:
+                self.issue(row,"length_or_digest_mismatch")
+                return
         if self.reads >= MAX_READS or self.read_bytes+length > MAX_READ_BYTES:
             self.issue(row,"read_budget")
             return
@@ -361,7 +365,7 @@ def require_current_grants(job,root,config):
     refs=report_reference(manifest)
     if refs:
         path=evidence_file(Path(root),"original-assets.json")
-        if path.stat().st_size>8*1024*1024:
+        if path.stat().st_size>MAX_REPORT_BYTES:
             raise ValueError("Original asset report exceeds limit")
         report=read_verified_json(path,refs["original-assets.json"])
         selected_original_files(report,manifest)
