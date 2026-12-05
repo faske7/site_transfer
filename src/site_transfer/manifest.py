@@ -253,6 +253,12 @@ def selected_files(manifest):
     files.update(interaction_files(manifest))
     files.update(device_files(manifest))
     files.update(timeline_files(manifest))
+    if "cookie_lifecycle" in manifest:
+        from .cookie_lifecycle import selected_lifecycle_files
+        lifecycle_files = selected_lifecycle_files(manifest)
+        if files.keys() & lifecycle_files.keys():
+            raise ValueError("Duplicate lifecycle screenshot path")
+        files.update(lifecycle_files)
     if "cookie_evidence" in manifest:
         from .cookie_evidence import selected_cookie_files
         consent_files = selected_cookie_files(manifest)
@@ -381,6 +387,9 @@ def build_kit(config, job, root, output):
                          f"{len(manifest.get('errors', []))} recorded errors. "
                          "See design/reference/capture-manifest.json for coverage and gaps. "
                          "No target implementation or visual comparison has been verified.\n")
+        if "cookie_lifecycle" in manifest:
+            with task.open("a", encoding="utf-8") as handle:
+                handle.write("\n## Cookie lifecycle\nRead cookie_lifecycle in capture-manifest.json for independent reject/accept/custom branches, UI assertions and hashed viewport screenshots. Partial branches and inconclusive network observations are gaps. Request observations do not prove script execution or absence of tracking. Never copy reference cookie values or recapture from Codex.\n")
         if "cookie_evidence" in manifest:
             with task.open("a", encoding="utf-8") as handle:
                 handle.write("\n## Cookie consent evidence\nRead cookie_evidence in design/reference/capture-manifest.json. The before image shows the recognized banner before the configured choice; after_baseline_index points to the prepared baseline, not an immediate after image. Dismissal does not prove persistence or optional-script blocking. All not_verified items are gaps; implement your own consent values and never recover reference session data. Do not recapture the reference from Codex.\n")
