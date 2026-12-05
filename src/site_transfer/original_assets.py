@@ -199,7 +199,11 @@ class OriginalStore:
                         row["observed_on"].append(observation)
                     else:
                         self.issue(row,"observation_budget")
-                self.collect(request,source,row)
+                        return
+                if self.collect(request,source,row):
+                    verified = row.setdefault("verified_on", [])
+                    if observation not in verified and len(verified) < MAX_OBSERVATIONS:
+                        verified.append(observation)
             except Exception:
                 # Never surface browser exception strings or request metadata.
                 if request.url in self.rows:
@@ -286,11 +290,14 @@ class OriginalStore:
                    css_dependencies=[],css_unresolved=0,css_truncated=False)
         if mime=="text/css":
             row["css_dependencies"],row["css_unresolved"],row["css_truncated"]=css_hints(raw,source,self.grants)
+        return True
 
     def report(self):
         items=[]
         for source,row in sorted(self.rows.items()):
             item=dict(row,observed_on=list(row["observed_on"]),issues=list(row["issues"]))
+            if "verified_on" in row:
+                item["verified_on"] = list(row["verified_on"])
             if item["status"]=="not_observed":
                 item["issues"].append("approved_response_not_observed")
             deps=set(item["declared_dependencies"])|set(item.get("css_dependencies",[]))
@@ -333,8 +340,9 @@ def selected_original_files(report,manifest):
         size=row["bytes"]
         if (row["path"]!=path or sha!=row["expected_sha256"] or
                 type(size) is not int or not 0<size<=MAX_FILE_BYTES or
-                row["authorization"]!="user_reviewed_exact_bytes" or not row["observed_on"] or
-                len(row["observed_on"])>MAX_OBSERVATIONS):
+                row["authorization"]!="user_reviewed_exact_bytes" or not row["observed_on"] or not row.get("verified_on") or
+                len(row["observed_on"])>MAX_OBSERVATIONS or len(row["verified_on"])>MAX_OBSERVATIONS or
+                any(obs not in row["observed_on"] for obs in row["verified_on"])):
             raise ValueError("Invalid original asset entry")
         if any(obs["url"] not in manifest.get("routes",[]) or
                (urlsplit(obs["url"]).path or "/") not in row["approved_routes"] for obs in row["observed_on"]):
