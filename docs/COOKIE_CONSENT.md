@@ -78,3 +78,46 @@ RE/MAX Mac acceptance (user report): direct exact Czech accept button within div
 
 ## PR-20.1 — Pre-click evidence (draft)
 Opt-in browser.cookie_consent.capture_evidence=true with enabled preflight. First seed route only, configured viewports. A bounded screenshot before the verified click is registered in cookie_evidence in capture-manifest.json; the prepared baseline is linked separately. No persistence, category, withdrawal or script execution verification yet. See [PR-20 roadmap](CONSENT_BEHAVIOR_ASSETS.md).
+
+## PR-20.2 — Lifecycle intelligence (draft)
+
+Explicit opt-in on an authorized reference. Example fragment for a synthetic CMP; replace every selector and script classification with reviewed values before capture:
+
+~~~json
+{
+  "browser": {
+    "cookie_consent": {
+      "enabled": true,
+      "capture_evidence": true,
+      "strategy": "reject_optional",
+      "banner_selector": "#cookie-banner",
+      "timeout_ms": 20000,
+      "lifecycle": {
+        "enabled": true,
+        "allow_accept_all": true,
+        "viewports": ["desktop", "mobile"],
+        "preferences_root": "#cookie-settings",
+        "reopen_root": "#cookie-footer",
+        "open_preferences": "#open",
+        "reopen_control": "#reopen",
+        "save_preferences": "#save",
+        "withdraw_control": "#withdraw",
+        "categories": [
+          {"selector": "#analytics", "custom_enabled": true},
+          {"selector": "#marketing", "custom_enabled": false}
+        ],
+        "cookie_names": ["consent"],
+        "necessary_scripts": ["https://example.com/necessary.js"],
+        "optional_scripts": ["https://example.com/optional.js"],
+        "observe_ms": 800
+      }
+    }
+  }
+}
+~~~
+
+Only configure reviewed optional category checkboxes, not mandatory categories. Simple selectors, unique visible controls, recognized cookie roots; no form submissions. Fresh contexts for reject/accept/custom on first seed, max two viewports. Reload, reopen and verify selected categories; new page within same context, reopen again; accept branch then withdraws, reloads and checks all optional categories off. Only declared controls, existing GET/HEAD public guard, no arbitrary action navigation. CMPs that automatically reload on click, require POST, use unsupported control types or cross-origin frames may be incomplete. Up to 60 seconds cooperative budget per branch; 500–3000ms observation windows; screenshot timeout up to 1500ms. Additional visits are explicit and bounded within existing Capture.
+
+Capture manifest cookie_lifecycle records per-branch phases, expected/observed UI flags, redacted request counts by configured script index, reviewed cookie presence and remaining expiration in seconds or session flag, PNG path/hash/quality. No cookie values, raw network URL/header/payload, storage export or profile data. Script identity matches scheme/host/default port/path, ignores query; classification is user-declared. Unknown scripts, missing optional classification or truncation make negative evidence inconclusive. Script request attempts are not proof of execution; inline code, cached/existing code, other tracking mechanisms and mixed-category mapping are not verified. No localStorage expiration or real retention guarantee. Withdraw assumes reviewed control leaves banner hidden and optional categories off. No general proof of privacy compliance.
+
+Screenshots under design/reference/screenshots/cookie-consent/lifecycle/. Existing selected-run ZIP verification applies. Review screenshots for sensitive material. No test execution or authorized live acceptance yet. Run tests/test_cookie_lifecycle.py, tests/test_cookie_evidence.py and tests/test_cookie_consent.py before full regression.
