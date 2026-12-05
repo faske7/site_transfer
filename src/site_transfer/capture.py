@@ -15,6 +15,7 @@ from .interactions import inspect_interactions
 from .interaction_capture import planned_states, capture_state, LIMITATIONS
 from .config import validate_config
 from .assets import inventory, combine
+from .original_assets import OriginalStore
 from .social_discovery import sample_social, combine_social
 from .social_extraction import SocialAssetStore, LoadedImages
 from .pipeline import CaptureCancelled
@@ -56,6 +57,7 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
     social_checkpoint = {"count": -1, "sha256": None}
     assets_enabled = config.get('assets', {}).get('enabled', True)
     social_store = SocialAssetStore(root, config.get('assets', {}).get('social_original_approvals', [])) if assets_enabled else None
+    original_store = OriginalStore(root, config, cancelled) if config.get("assets", {}).get("original_files", {}).get("enabled") else None
     measurements = config.get('measurements', {}).get('enabled', True)
     interactions = config.get('interactions', {}).get('enabled', True)
     device_config = config.get("measurements", {}).get("device_emulation", {})
@@ -81,6 +83,10 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
         data = {"routes": list(routes), "artifacts": list(artifacts), "errors": list(errors),
                 "completed": done, "total": len(routes) * len(views),
                 "capture_quality_version": 1, "capture_quality": list(capture_quality)}
+        if original_store is not None:
+            write_json(root / "original-assets.json", original_store.report())
+            data["original_asset_manifest"] = "original-assets.json"
+            data["original_asset_sha256"] = hashlib.sha256((root / "original-assets.json").read_bytes()).hexdigest()
         if lifecycle_config.get("enabled"):
             data["cookie_lifecycle"] = list(lifecycle_entries)
         if consent_evidence_enabled:
@@ -151,6 +157,8 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                 context = context_for(browser, viewport, expected)
                 try:
                     page = context.new_page()
+                    if original_store is not None:
+                        original_store.attach(page, url, viewport["name"], "baseline")
                     social_loaded = LoadedImages(page) if social_store is not None and social_store.approvals else None
                     response = page.goto(url, wait_until="domcontentloaded", timeout=timeout)
                     if response is None or response.status >= 400 or origin(page.url) != expected:
@@ -260,7 +268,7 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                         viewport["name"] in lifecycle_config["viewports"]):
                     for branch in BRANCHES:
                         result = capture_lifecycle(browser, context_for, viewport, expected, root, url,
-                                                   consent_config, branch, cancelled)
+                                                   consent_config, branch, cancelled, **({"original_store": original_store} if original_store is not None else {}))
                         lifecycle_entries.append(result)
                         if result["status"] != "observed" or result["network_status"] != "no_declared_optional_request_observed":
                             errors.append({"url":url,"viewport":viewport["name"],"stage":"cookie_lifecycle",
@@ -275,7 +283,8 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                         timeline_entries[slot]=entry
                         record()
                     result=capture_timeline(browser,viewport,expected,root,url,timeline_options,
-                                            timeline_profiles[viewport["name"]],consent_config,cancelled,timeline_checkpoint)
+                                            timeline_profiles[viewport["name"]],consent_config,cancelled,timeline_checkpoint,
+                                            **({"original_store": original_store} if original_store is not None else {}))
                     timeline_entries[slot]=result
                     if result["status"]!="captured":
                         errors.append({"url":url,"viewport":viewport["name"],"stage":"scroll_timeline",
@@ -289,7 +298,7 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                     if baseline_index is None:
                         result = dict(state, status="skipped", reason="Baseline unavailable")
                     else:
-                        result = capture_state(browser, viewport, expected, root, state, cancelled, consent_config=consent_config, social_enabled=assets_enabled, social_store=social_store)
+                        result = capture_state(browser, viewport, expected, root, state, cancelled, consent_config=consent_config, social_enabled=assets_enabled, social_store=social_store, **({"original_store": original_store} if original_store is not None else {}))
                         social_report = result.pop("social_discovery", None)
                         if social_report is not None and result["status"] == "captured":
                             social_reports.append(social_report)
@@ -312,7 +321,7 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                     device = device_entries[device_index]
                     if cancelled():
                         raise CaptureCancelled("Capture cancelled at device boundary")
-                    result = capture_device(browser, expected, root, device, cancelled, consent_config=consent_config, social_enabled=assets_enabled, social_store=social_store)
+                    result = capture_device(browser, expected, root, device, cancelled, consent_config=consent_config, social_enabled=assets_enabled, social_store=social_store, **({"original_store": original_store} if original_store is not None else {}))
                     social_report = result.pop("social_discovery", None)
                     if social_report is not None and result["status"] == "captured":
                         social_reports.append(social_report)
@@ -325,4 +334,10 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                                        "error":result["reason"],"code":result.get("quality",{}).get("code","device_failed")})
                     record()
             index += 1
+    if original_store is not None:
+        report = original_store.report()
+        for item in report["items"]:
+            if item["status"] != "captured" or item["issues"] or item.get("css_unresolved") or item.get("css_truncated") or any(dep["status"] == "missing" for dep in item["dependencies"]):
+                errors.append({"stage":"original_assets","code":"original_or_dependency_incomplete",
+                               "error":"Reviewed asset or dependency evidence incomplete"})
     return record()
