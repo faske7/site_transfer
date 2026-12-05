@@ -549,7 +549,9 @@
                         "key",
                         "fill_fixture",
                         "inspect_link",
-                        "observe"
+                        "observe",
+                        "select_option",
+                        "set_checked"
                       ]
                     },
                     "selector": {
@@ -629,6 +631,14 @@
                     },
                     "expect_error": {
                       "type": "boolean"
+                    },
+                    "option_index": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 99
+                    },
+                    "checked": {
+                      "type": "boolean"
                     }
                   },
                   "allOf": [
@@ -664,6 +674,16 @@
                             {
                               "required": [
                                 "destination"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "option_index"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "checked"
                               ]
                             }
                           ]
@@ -703,6 +723,16 @@
                               "required": [
                                 "destination"
                               ]
+                            },
+                            {
+                              "required": [
+                                "option_index"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "checked"
+                              ]
                             }
                           ]
                         }
@@ -740,6 +770,16 @@
                             {
                               "required": [
                                 "destination"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "option_index"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "checked"
                               ]
                             }
                           ]
@@ -779,6 +819,16 @@
                               "required": [
                                 "destination"
                               ]
+                            },
+                            {
+                              "required": [
+                                "option_index"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "checked"
+                              ]
                             }
                           ]
                         }
@@ -817,6 +867,16 @@
                               "required": [
                                 "destination"
                               ]
+                            },
+                            {
+                              "required": [
+                                "option_index"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "checked"
+                              ]
                             }
                           ]
                         }
@@ -851,6 +911,16 @@
                               "required": [
                                 "destination"
                               ]
+                            },
+                            {
+                              "required": [
+                                "option_index"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "checked"
+                              ]
                             }
                           ]
                         }
@@ -884,6 +954,16 @@
                             {
                               "required": [
                                 "fixture"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "option_index"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "checked"
                               ]
                             }
                           ]
@@ -926,6 +1006,16 @@
                               "required": [
                                 "destination"
                               ]
+                            },
+                            {
+                              "required": [
+                                "option_index"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "checked"
+                              ]
                             }
                           ]
                         }
@@ -963,6 +1053,94 @@
                         "required": [
                           "error_selector"
                         ]
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "action": {
+                            "const": "select_option"
+                          }
+                        }
+                      },
+                      "then": {
+                        "required": [
+                          "selector",
+                          "option_index"
+                        ],
+                        "not": {
+                          "anyOf": [
+                            {
+                              "required": [
+                                "scroll_y"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "key"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "fixture"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "destination"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "checked"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "action": {
+                            "const": "set_checked"
+                          }
+                        }
+                      },
+                      "then": {
+                        "required": [
+                          "selector",
+                          "checked"
+                        ],
+                        "not": {
+                          "anyOf": [
+                            {
+                              "required": [
+                                "scroll_y"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "key"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "fixture"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "destination"
+                              ]
+                            },
+                            {
+                              "required": [
+                                "option_index"
+                              ]
+                            }
+                          ]
+                        }
                       }
                     }
                   ]
