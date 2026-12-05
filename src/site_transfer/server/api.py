@@ -423,7 +423,7 @@ def pipeline_kit(project_id: UUID, job_id: UUID):
         path=evidence_file(run_root(project_id,job_id),name)
         if digest(path)!=item["kit_info"].get("sha256"):
             raise ValueError("Checksum mismatch")
-    except (ValueError,OSError) as exc:
+    except (ValueError,OSError,KeyError,TypeError) as exc:
         raise HTTPException(status_code=409,detail="Kit integrity check failed") from exc
     return FileResponse(path,media_type="application/zip",filename=f"reference-kit-{job_id}.zip",
                         headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
