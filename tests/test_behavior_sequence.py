@@ -1,5 +1,4 @@
 """Regression coverage for the shared interaction sequence extension."""
-import copy
 import hashlib
 import json
 from zipfile import ZipFile
@@ -74,8 +73,11 @@ HTML = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=
 <h1>Authorized synthetic behavior fixture</h1>
 <button id=menu onclick="panel.hidden=false;this.focus()">Menu</button>
 <section id=panel hidden>Menu contents</section>
-<button id=filter onclick="loading.hidden=false;setTimeout(()=>{loading.hidden=true;error.hidden=false},500)">Filter</button>
+<button id=filter onclick="loading.hidden=false;setTimeout(()=>{loading.hidden=true;error.hidden=false},1000)">Filter</button>
 <section id=loading hidden>Loading</section><section id=error hidden>Local error</section>
+<select id="sort"><option>Default</option><option>Price</option></select>
+<input id="available" type="checkbox">
+<a id="home" href="/">Home</a>
 <form><input id=email type=email required><input id=secret type=password>
 <button id=submit>Send</button></form>
 <button id=leave onclick="location.href='/elsewhere'">Next page</button>
@@ -211,3 +213,25 @@ def test_invalid_sequence_registry(tmp_path,change):
         row["action"]="click"
     with pytest.raises(ValueError):
         selected_sequence_files(state)
+
+
+def test_native_filter_controls(browser,tmp_path,guarded_fixture):
+    cfg=config([{"action":"select_option","selector":"#sort","option_index":1},
+                {"action":"set_checked","selector":"#available","checked":True}],
+               kind="filters",viewports=["desktop"])
+    state=planned_states(validate_config(cfg),[URL],VIEWS)[0]
+    result=capture_state(browser,VIEWS[0],origin(URL),tmp_path,state)
+    assert result["status"]=="captured",result
+    assert result["sequence_observations"][0]["filter_state"]=={"selected_index":1}
+    assert result["sequence_observations"][1]["filter_state"]=={"checked":True}
+
+
+def test_inspect_navigation_without_following(browser,tmp_path,guarded_fixture):
+    cfg=config([{"action":"inspect_link","selector":"#home","destination":"/"}],
+               kind="navigation",viewports=["desktop"])
+    state=planned_states(validate_config(cfg),[URL],VIEWS)[0]
+    result=capture_state(browser,VIEWS[0],origin(URL),tmp_path,state)
+    assert result["status"]=="captured",result
+    assert result["sequence_observations"][0]["link"]=={
+        "declared_destination_matched":True,"navigation_performed":False}
+    assert not guarded_fixture
