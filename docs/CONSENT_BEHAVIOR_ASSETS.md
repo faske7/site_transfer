@@ -1,6 +1,6 @@
 # PR-20 — Consent, Behavior & Authorized Files Intelligence
 
-Status: **draft / stages 20.1–20.3**. Base main cca54c55652fcbdbc7b082da625ce89c66189300.
+Status: **draft / stages 20.1–20.4**. Base main cca54c55652fcbdbc7b082da625ce89c66189300.
 The existing Capture → Reference Kit pipeline remains authoritative. No second collector.
 
 ## Stages and gates
@@ -10,7 +10,7 @@ The existing Capture → Reference Kit pipeline remains authoritative. No second
 | 20.1 | Opt-in pre-click consent screenshot and existing baseline linkage; schema, ZIP, tests | Implemented, execution pending |
 | 20.2 | Consent lifecycle: independent accept/reject/category branches; reopen, withdraw, reload/revisit; safe storage metadata and bounded script observations | Implemented within documented scope; execution pending |
 | 20.3 | Declared multi-step desktop/mobile behavior including keyboard, menus, tabs, filters, modals, gallery, form fixtures, loading/error evidence | Implemented within documented offline scope; execution pending |
-| 20.4 | Authorized original files from existing observed responses; provenance, permissions, dependency and byte/hash manifest, deduplication | TODO |
+| 20.4 | Authorized original files from existing observed responses; provenance, permissions, dependency and byte/hash manifest, deduplication | Implemented within reviewed byte policy; execution pending |
 | 20.5 | Handoff integration, compact scenario graph, missing evidence, ZIP integrity, GUI review as needed | TODO |
 | 20.6 | Full regression and authorized live acceptance | TODO |
 
@@ -32,11 +32,15 @@ See COOKIE_CONSENT.md for configuration and limitations. Reuses the existing bro
 
 Existing interaction session supports opt-in ordered sequences, read-only link destination checks, fixed synthetic form input, native filter controls outside forms, keyboard allowlist and explicit UI assertions. Before/after and observed loading/error PNGs use shared viewport writer and registry-backed ZIP verification. No new crawler or network permissions. Live navigation transitions, server-driven outcomes, full accessibility, complex control support and per-step Studio preview remain gaps. See INTERACTIONS.md. Tests authored; not executed.
 
+## 20.4 implementation
+
+Opt-in exact URL/MIME/SHA-256 grants scoped to explicit seed routes. A shared run-local store observes already completed requests in baseline, device, interaction, scroll timeline and consent lifecycle contexts. No refetch. Original bytes are preserved without transformation and deduplicated by SHA-256. Registry-backed original-assets.json lists approved source, license/attribution, status, size/hash/path, observed and verified scopes, declared dependency links and bounded literal CSS hints. Export checks exact path, byte size, hash, format and current grants; cached pipeline ZIP checks grants again. See ORIGINAL_ASSETS.md for limits and workflow. No automatic permission inference, inline resource extraction, full dependency graph, or claim of exhaustive coverage. Tests authored; execution pending.
+
 ## Remaining implementation requirements
 
 - 20.2 acceptance and remaining gaps: explicit authorized CMP controls and route/viewport scope. Fresh ephemeral contexts per branch; revisit within the same branch without exporting storage. Observe only safe redacted metadata, category states and expiry duration when evidenced. Distinguish no observed request from proof no optional script executed; unknown classification or observation gaps cannot pass. Do not loosen public proxy or post-load interaction guard. Accept-all requires explicit approval. Record unsupported CMPs and test denial, persistence, reopen, withdrawal and late-loading behavior.
 - 20.3 acceptance and remaining gaps: use existing interaction capture and scroll engine; explicit bounded scenario sequences, before/action/after evidence, semantic assertions and keyboard navigation. Use synthetic form fixtures and block actual submission, payment, account and data mutations. Preserve legacy behavior. Unknown loading/error or state transitions are gaps.
-- 20.4: extend existing asset inventory and social provenance approach. Explicit authorization before redistribution; do not infer rights from accessibility. Collect only permitted public originals actually needed by declared pages/states, without authenticated fetches. No secrets, private files, signed URL query values or arbitrary executable archives. Manifest per item: safe source identifier, local path, MIME, size, SHA-256, dependencies, permission/status and omission reason. Content-addressed deduplication, bounded reads and aggregate limits; revalidate rights and hashes at export, including cached ZIP policy. CSS/JS/fonts/media/docs need their own safe content and dependency policy; never silently substitute an original.
+- 20.4 acceptance and remaining gaps: extend existing asset inventory and social provenance approach. Explicit authorization before redistribution; do not infer rights from accessibility. Collect only permitted public originals actually needed by declared pages/states, without authenticated fetches. No secrets, private files, signed URL query values or arbitrary executable archives. Manifest per item: safe source identifier, local path, MIME, size, SHA-256, dependencies, permission/status and omission reason. Content-addressed deduplication, bounded reads and aggregate limits; revalidate rights and hashes at export, including cached ZIP policy. CSS/JS/fonts/media/docs need their own safe content and dependency policy; never silently substitute an original.
 - 20.5: extend existing handoff models and selected evidence verification; keep screenshots under design/reference/screenshots/ and explicit gaps in handoff docs, no duplicate capture or silent inference. Codex uses own target consent values, not reference storage. No automatic publication.
 - 20.6: test declared desktop/mobile scenarios on a specifically authorized reference, check fresh visit, reject, reload/revisit and withdrawal, and verify declared ZIP entries and SHA-256, old kit exports and prior capture immutability. Include skipped/unsupported cases in the report. No merge before user verification.
 
@@ -45,7 +49,7 @@ Existing interaction session supports opt-in ordered sequences, read-only link d
 Local checkout failed DNS resolving github.com; repository edits via authenticated GitHub API. No pytest, real browser, Docker, full ZIP regression or live authorized capture was run in this environment. New tests are authored, not verified. First local step:
 ```sh
 python -m pip install -e '.[dev,server,capture]'
-python -m pytest tests/test_cookie_evidence.py tests/test_cookie_consent.py tests/test_cookie_lifecycle.py tests/test_behavior_sequence.py tests/test_interaction_capture.py -v
+python -m pytest tests/test_cookie_evidence.py tests/test_cookie_consent.py tests/test_cookie_lifecycle.py tests/test_behavior_sequence.py tests/test_interaction_capture.py tests/test_original_assets.py -v
 python -m pytest -v
 ```
 A specifically authorized live reference and actual reviewed selectors must be supplied before live acceptance.
