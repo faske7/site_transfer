@@ -21,6 +21,7 @@ from .pipeline import CaptureCancelled
 from .reliable_capture import capture_png, QualityFailure
 from .cookie_consent import handle_cookie_consent, consent_unresolved, consent_quality
 from .cookie_evidence import capture_before, GAPS as CONSENT_GAPS
+from .cookie_lifecycle import capture_lifecycle, BRANCHES
 from .scroll_timeline import capture_timeline, LIMITATIONS as TIMELINE_LIMITATIONS
 from urllib.parse import urlsplit
 
@@ -67,6 +68,8 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
     consent_config = config.get("browser", {}).get("cookie_consent", {})
     consent_evidence_enabled = consent_config.get("capture_evidence", False)
     consent_entries = []
+    lifecycle_config = consent_config.get("lifecycle", {})
+    lifecycle_entries = []
 
     timeline_options=config.get("scroll_timeline",{})
     timeline_enabled=timeline_options.get("enabled",False)
@@ -78,6 +81,8 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
         data = {"routes": list(routes), "artifacts": list(artifacts), "errors": list(errors),
                 "completed": done, "total": len(routes) * len(views),
                 "capture_quality_version": 1, "capture_quality": list(capture_quality)}
+        if lifecycle_config.get("enabled"):
+            data["cookie_lifecycle"] = list(lifecycle_entries)
         if consent_evidence_enabled:
             data["cookie_evidence"] = list(consent_entries)
         if measurements or interactions:
@@ -246,6 +251,19 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                                        "code":before["code"],"error":"Pre-click cookie screenshot unavailable"})
                 done += 1
                 record()
+                if (index == 0 and lifecycle_config.get("enabled") and
+                        viewport["name"] in lifecycle_config["viewports"]):
+                    for branch in BRANCHES:
+                        result = capture_lifecycle(browser, context_for, viewport, expected, root, url,
+                                                   consent_config, branch, cancelled)
+                        lifecycle_entries.append(result)
+                        if result["status"] != "observed" or any(
+                                step["network"]["result"] == "inconclusive" and step["network"]["expected_no_optional"]
+                                for step in result["steps"]):
+                            errors.append({"url":url,"viewport":viewport["name"],"stage":"cookie_lifecycle",
+                                           "branch":branch,"code":result["code"] if result["status"] != "observed" else "network_inconclusive",
+                                           "error":"Cookie lifecycle evidence incomplete or inconclusive"})
+                        record()
                 if viewport["name"] in timeline_profiles and (urlsplit(url).path or "/") in timeline_routes:
                     slot=len(timeline_entries)
                     timeline_entries.append({"url":url,"viewport":viewport["name"],"status":"not_attempted","frames":[]})
