@@ -77,7 +77,7 @@ def validate_grants(config):
     for grant in options.get("approvals", []):
         source = source_url(grant["source"])
         asset_path(grant["sha256"], grant["mime"])
-        if source in result or not set(grant["routes"]).issubset(paths):
+        if source in result or not grant["routes"] or not set(grant["routes"]).issubset(paths):
             raise ValueError("Original grant source must be unique and routes must be explicit seeds")
         if grant.get("reviewed_public_bytes") is not True:
             raise ValueError("Original bytes require explicit review")
@@ -172,6 +172,7 @@ class OriginalStore:
         self.saved = {}
         self.total = self.reads = self.read_bytes = 0
         self.unapproved = 0
+        self.unapproved_by_type = {}
 
     def attach(self, page, url, viewport, scope):
         route = urlsplit(url).path or "/"
@@ -186,6 +187,8 @@ class OriginalStore:
                 source = request.url
                 if source not in self.grants:
                     self.unapproved = min(self.unapproved+1, 1_000_000)
+                    kind = request.resource_type
+                    self.unapproved_by_type[kind] = min(self.unapproved_by_type.get(kind,0)+1,1_000_000)
                     return
                 if route not in self.grants[source]["routes"]:
                     return
@@ -221,7 +224,7 @@ class OriginalStore:
         if request.method != "GET" or request.redirected_from is not None:
             self.issue(row,"method_or_redirect")
             return
-        req = request.all_headers()
+        req = {k.lower():v for k,v in request.all_headers().items()}
         if any(key in req for key in ("authorization","proxy-authorization","cookie","range","x-api-key")):
             self.issue(row,"credential_or_range_request")
             return
@@ -229,7 +232,7 @@ class OriginalStore:
         if response is None or response.status != 200 or response.url != source:
             self.issue(row,"response_unavailable_or_partial")
             return
-        headers = response.all_headers()
+        headers = {k.lower():v for k,v in response.all_headers().items()}
         mime = headers.get("content-type","").split(";")[0].strip().lower()
         if mime != grant["mime"]:
             self.issue(row,"mime_mismatch")
@@ -307,6 +310,8 @@ class OriginalStore:
             items.append(item)
         return {"schema_version":1,"items":items,"unique_files":len(self.saved),
                 "bytes":self.total,"unapproved_request_observations":self.unapproved,
+                "unapproved_by_type":dict(sorted(self.unapproved_by_type.items())),
+                "unapproved_reason":"exact_byte_grant_missing",
                 "limitations":list(LIMITATIONS)}
 
 
