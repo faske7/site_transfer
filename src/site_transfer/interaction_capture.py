@@ -14,6 +14,7 @@ from .page_readiness import wait_ready, check_cancelled
 from .cookie_consent import handle_cookie_consent, consent_quality
 from .scroll_engine import ScrollEngine
 from .scroll_performance import PerformanceDiagnostics, release_dom_cache
+from .behavior_sequence import planned_sequences, observe_sequence
 
 LIMITATIONS = [
     "One declared action per fresh browser context (scroll may use bounded wheel steps); no typing, submission, authentication or arbitrary scripts.",
@@ -88,6 +89,7 @@ def planned_states(config, routes, views):
                 "scroll_y":scenario.get("scroll_y"), "wait_ms":scenario.get("wait_ms",350),
                 "status":"not_attempted",
             })
+    result.extend(planned_sequences(config, routes, views))
     return result
 
 
@@ -218,6 +220,15 @@ def capture_state(browser, viewport, expected, root: Path, state, cancelled=lamb
             context.set_offline(True)
             result["network_mode"]="offline"
         page.on("framenavigated",lambda frame:navigated.append(True) if frame==page.main_frame else None)
+        if state["action"] == "sequence":
+            def observe_navigation(request):
+                if request.is_navigation_request():
+                    try:
+                        if request.frame == page.main_frame:
+                            navigated.append(True)
+                    except Exception:
+                        navigated.append(True)
+            page.on("request", observe_navigation)
         page.evaluate("""() => {
             document.addEventListener('submit', e=>{e.preventDefault();e.stopImmediatePropagation()}, true);
             document.addEventListener('click', e=>{
@@ -232,7 +243,13 @@ def capture_state(browser, viewport, expected, root: Path, state, cancelled=lamb
         reject_application_crash(page)
         social_before = sample_social(page, state["url"], state["viewport"], cancelled=cancelled,
             sample_kind="interaction_before", state_id=state["id"]) if social_enabled else None
-        before,after,verified=observe(page,state,cancelled)
+        if state["action"] == "sequence":
+            def verify_location():
+                if action_navigation() or page.url != state["url"]:
+                    raise StateFailure("navigation_changed", "Interaction attempted navigation or popup")
+            before,after,verified=observe_sequence(page,state,root,expected,result,verify_location,cancelled)
+        else:
+            before,after,verified=observe(page,state,cancelled)
         reject_application_crash(page)
         result.update(before=before,after=after,expectation_verified=verified)
         if cancelled():
@@ -310,7 +327,7 @@ def capture_state(browser, viewport, expected, root: Path, state, cancelled=lamb
             result.update(status="failed",reason="Interaction "+code,failure_stage=stage,code=code)
     finally:
         if context is not None:
-            if state["action"]=="scroll":
+            if state["action"] in ("scroll","sequence"):
                 release_dom_cache(page)
             context.close()
     result["blocked_requests"]=gate["blocked"]
