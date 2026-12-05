@@ -394,7 +394,7 @@ def build_kit(config, job, root, output):
             with task.open("a", encoding="utf-8") as handle:
                 handle.write("\n## Cookie consent evidence\nRead cookie_evidence in design/reference/capture-manifest.json. The before image shows the recognized banner before the configured choice; after_baseline_index points to the prepared baseline, not an immediate after image. Dismissal does not prove persistence or optional-script blocking. All not_verified items are gaps; implement your own consent values and never recover reference session data. Do not recapture the reference from Codex.\n")
             with (docs / "CONTEXT.md").open("a", encoding="utf-8") as handle:
-                handle.write("\nCookie evidence: capture-manifest.json / cookie_evidence; consent lifecycle and optional-script behavior are not yet verified.\n")
+                handle.write("\nCookie evidence: capture-manifest.json / cookie_evidence; baseline dismissal is not proof of lifecycle persistence or script blocking. See cookie_lifecycle when present.\n")
         if social_summary is not None:
             with task.open('a', encoding='utf-8') as handle:
                 handle.write('\n## Social media\nRead docs/handoff/SOCIAL_MEDIA.md and its JSON evidence first. Use only included local icons; do not search for replacements or invent destinations. Read docs/handoff/IMPLEMENTATION_PLAN.md and docs/handoff/MISSING_EVIDENCE.md for the scoped social tasks and gaps; these do not constitute a complete site plan.\n')
