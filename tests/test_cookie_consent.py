@@ -433,3 +433,28 @@ def test_unsafe_banner_selector_rejected(selector):
     with pytest.raises(ConfigError):
         validate_config({"source":{"url":URL},"target":{"project_name":"demo"},
              "browser":{"cookie_consent":dict(OPTIONS,banner_selector=selector)}})
+
+
+def test_before_click_observes_visible_banner(page):
+    load(page, HTML)
+    observed = []
+    def snapshot(budget):
+        assert 0 < budget <= 1500
+        assert page.locator("#cookie-banner").is_visible()
+        assert page.evaluate("window.choice === undefined")
+        observed.append(budget)
+    result = handle_cookie_consent(page, origin(URL), dict(OPTIONS, timeout_ms=4000),
+                                   before_click=snapshot)
+    assert result["status"] == "dismissed", result
+    assert len(observed) == 1
+    assert page.evaluate("window.choice") == "reject"
+
+
+def test_changed_control_not_clicked_after_snapshot(page):
+    load(page, HTML)
+    def snapshot(budget):
+        page.locator("#reject").evaluate("el => el.replaceWith(el.cloneNode(true))")
+    result = handle_cookie_consent(page, origin(URL), dict(OPTIONS, timeout_ms=4000),
+                                   before_click=snapshot)
+    assert not result["clicked"], result
+    assert page.evaluate("window.choice === undefined")
