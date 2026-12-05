@@ -20,6 +20,8 @@ class EvidenceKind(str, Enum):
     DESIGN_REPORT = "design_report"
     DESIGN_TOKENS = "design_tokens"
     ASSET_MANIFEST = "asset_manifest"
+    ORIGINAL_ASSET_MANIFEST = "original_asset_manifest"
+    ORIGINAL_ASSET = "original_asset"
     SOCIAL_DISCOVERY = "social_discovery"
     SOCIAL_ASSET = "social_asset"
     INTERACTION_MANIFEST = "interaction_manifest"
