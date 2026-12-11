@@ -102,6 +102,7 @@ def inspect_banner(root, config, budget_ms, cancelled):
     """Bounded component sample; recognized choices are not action grants."""
     from .cookie_consent import _controls
     from .measurements import measure_scope
+    from .cookie_discovery import recognized_controls, DiscoveryUnavailable
     from time import monotonic
 
     if cancelled():
@@ -125,8 +126,17 @@ def inspect_banner(root, config, budget_ms, cancelled):
             controls, ambiguous = _controls(root, config, strategy)
             choices[strategy] = ("ambiguous" if ambiguous else
                                  "recognized_unique" if len(controls)==1 else "not_detected")
+        controls = []
+        controls_status = "not_attempted"
+        if monotonic() < deadline:
+            try:
+                controls = recognized_controls(root)
+                controls_status = "observed"
+            except DiscoveryUnavailable:
+                controls_status = "inconclusive"
         return {"schema_version":1,"status":"observed","kind":"pre_consent_component",
-                "measurements":sample,"choices":choices,
+                "measurements":sample,"choices":choices,"controls":controls,
+                "controls_status":controls_status,
                 "not_verified":["preference_controls","category_semantics","reopen_control",
                                 "withdraw_control","script_classification","storage_metadata",
                                 "complete_dom_coverage"]}
