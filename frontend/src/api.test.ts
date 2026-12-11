@@ -37,3 +37,14 @@ it("uses scoped social review and explicit approval requests", async()=>{
  await client.updateSocialApprovals("p",[],[]);
  expect(transport).toHaveBeenCalledWith("/api/v1/projects/p/social-approvals",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({expected:[],approvals:[],confirmed:true})});
 });
+
+it("requests cookie-only mode and explicit consent on start and retry", async()=>{
+ const transport=vi.fn(async (_path:string,_init?:RequestInit)=>Response.json({capture_mode:"cookie_only"}));
+ const client=createClient(transport);
+ await client.startCookieCapture("p");
+ expect(transport).toHaveBeenCalledWith("/api/v1/projects/p/captures",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({authorized:true,capture_mode:"cookie_only",allow_accept_all:true})});
+ await client.retryCapture("p","r",true);
+ expect(transport).toHaveBeenCalledWith("/api/v1/projects/p/captures/r/retry",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({authorized:true,allow_accept_all:true})});
+ await client.retryCapture("p","r");
+ expect(transport).toHaveBeenCalledWith("/api/v1/projects/p/captures/r/retry",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({authorized:true})});
+});
