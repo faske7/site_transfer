@@ -306,7 +306,7 @@ def cookie_screenshot(project_id: UUID, job_id: UUID, index: int):
     if job is None or job.get("capture_mode") != MODE:
         raise HTTPException(status_code=404, detail="Cookie capture not found")
     try:
-        files = sorted(cookie_images(job["manifest"]).items())
+        files = list(cookie_images(job["manifest"]).items())
         if index < 0 or index >= len(files):
             raise ValueError("Screenshot unavailable")
         name, checksum = files[index]
