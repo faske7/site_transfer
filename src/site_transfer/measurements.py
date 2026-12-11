@@ -25,6 +25,7 @@ SNAPSHOT_JS = r"""
   const selector = el => {
     const parts = [];
     for (let n=el; n && n.nodeType===1 && parts.length<24; n=n.parentElement) {
+      if(options.root && n===options.root) {parts.unshift(':scope');break;}
       let pos=1;
       for(let s=n.previousElementSibling;s;s=s.previousElementSibling)
         if(s.localName===n.localName) pos++;
@@ -32,20 +33,26 @@ SNAPSHOT_JS = r"""
     }
     return parts.join(' > ');
   };
+  const scope=options.root||null;
+  const stopAt=scope?performance.now()+250:Infinity;
   const rows=[], candidates=[];
-  const walker=document.createTreeWalker(document.documentElement,NodeFilter.SHOW_ELEMENT);
+  const walker=document.createTreeWalker(scope||document.documentElement,NodeFilter.SHOW_ELEMENT);
   let el=walker.currentNode, visited=0;
-  while(el && visited<3000 && rows.length<350) {
+  while(el && visited<(scope?120:3000) && rows.length<(scope?80:350) && performance.now()<stopAt) {
     visited++;
     const b=el.getBoundingClientRect(), s=getComputedStyle(el);
     if(b.width>0 && b.height>0 && s.display!=='none' && s.visibility!=='hidden' && s.opacity!=='0') {
       const sel=selector(el);
       const style={};
-      if(options.measurements) for(const key of props) style[key]=clip(s.getPropertyValue(key));
+      if(options.measurements) for(const key of props) {
+        const value=s.getPropertyValue(key);
+        if(scope && (key==='background-image'||/url\s*\(|image-set\s*\(/i.test(value))) continue;
+        style[key]=clip(value);
+      }
       const row={selector:sel,tag:el.localName,role:clip(el.getAttribute('role'),80),
         rect:{x:round(b.x+scrollX),y:round(b.y+scrollY),width:round(b.width),height:round(b.height)},style};
       if(options.measurements) {
-        row.parent_selector=el.parentElement?selector(el.parentElement):null;
+        row.parent_selector=el!==scope && el.parentElement?selector(el.parentElement):null;
         row.semantic={
           heading_level:/^h[1-6]$/.test(el.localName)?Number(el.localName[1]):null,
           landmark_tag:['header','nav','main','aside','footer','section','article'].includes(el.localName),
@@ -92,8 +99,8 @@ SNAPSHOT_JS = r"""
     visitedSheets.add(sheet);
     try {walkRules(sheet.cssRules,depth);} catch {inaccessible++;}
   }
-  if(options.measurements) for(const sheet of Array.from(document.styleSheets).slice(0,100)) walkSheet(sheet);
-  const animations=options.measurements ? document.getAnimations().slice(0,60).map(a=>{
+  if(options.measurements && !scope) for(const sheet of Array.from(document.styleSheets).slice(0,100)) walkSheet(sheet);
+  const animations=options.measurements ? (scope?scope.getAnimations({subtree:true}):document.getAnimations()).slice(0,scope?12:60).map(a=>{
     const timing=a.effect?.getTiming();
     const numeric=v=>typeof v==='number' && Number.isFinite(v)?v:null;
     return {name:clip(a.animationName||a.transitionProperty||a.id,100),play_state:a.playState,
@@ -114,3 +121,8 @@ SNAPSHOT_JS = r"""
 
 def measure(page, measurements=True, interactions=True):
     return page.evaluate(SNAPSHOT_JS, {"measurements": measurements, "interactions": interactions})
+
+
+def measure_scope(root):
+    """Reuse the normal measurement contract inside a verified DOM root."""
+    return root.evaluate("(root) => (" + SNAPSHOT_JS + ")({measurements:true,interactions:true,root})")
