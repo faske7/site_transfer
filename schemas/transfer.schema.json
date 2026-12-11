@@ -254,6 +254,13 @@
                     "maxLength": 500,
                     "pattern": "^https?://[^\\s?#]+$"
                   }
+                },
+                "mode": {
+                  "enum": [
+                    "manual",
+                    "automatic"
+                  ],
+                  "default": "manual"
                 }
               },
               "allOf": [
@@ -271,14 +278,73 @@
                   "then": {
                     "required": [
                       "viewports",
-                      "allow_accept_all",
-                      "preferences_root",
-                      "reopen_root",
-                      "open_preferences",
-                      "reopen_control",
-                      "save_preferences",
-                      "withdraw_control",
-                      "categories"
+                      "allow_accept_all"
+                    ],
+                    "allOf": [
+                      {
+                        "if": {
+                          "required": [
+                            "mode"
+                          ],
+                          "properties": {
+                            "mode": {
+                              "const": "automatic"
+                            }
+                          }
+                        },
+                        "then": {
+                          "not": {
+                            "anyOf": [
+                              {
+                                "required": [
+                                  "preferences_root"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "reopen_root"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "open_preferences"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "reopen_control"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "save_preferences"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "withdraw_control"
+                                ]
+                              },
+                              {
+                                "required": [
+                                  "categories"
+                                ]
+                              }
+                            ]
+                          }
+                        },
+                        "else": {
+                          "required": [
+                            "preferences_root",
+                            "reopen_root",
+                            "open_preferences",
+                            "reopen_control",
+                            "save_preferences",
+                            "withdraw_control",
+                            "categories"
+                          ]
+                        }
+                      }
                     ]
                   }
                 }

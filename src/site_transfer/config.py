@@ -77,11 +77,17 @@ def validate_config(config: object) -> dict:
         raise ConfigError("Viewport names must be unique")
     lifecycle = consent.get("lifecycle", {})
     if lifecycle.get("enabled"):
-        if not consent.get("enabled") or not consent.get("banner_selector") or consent.get("strategy") == "disabled":
-            raise ConfigError("Lifecycle requires enabled preflight and reviewed banner selector")
+        automatic = lifecycle.get("mode") == "automatic"
+        if not consent.get("enabled") or consent.get("strategy") == "disabled":
+            raise ConfigError("Lifecycle requires enabled preflight")
+        if automatic:
+            if not consent.get("capture_evidence") or consent.get("strategy") == "manual_selector":
+                raise ConfigError("Automatic lifecycle requires capture_evidence and a standard consent strategy")
+        elif not consent.get("banner_selector"):
+            raise ConfigError("Manual lifecycle requires reviewed banner selector")
         if not set(lifecycle["viewports"]).issubset(set(names or ["desktop", "mobile"])):
             raise ConfigError("Lifecycle references unknown viewport")
-        selectors = [c["selector"] for c in lifecycle["categories"]]
+        selectors = [c["selector"] for c in lifecycle.get("categories", [])]
         if len(selectors) != len(set(selectors)):
             raise ConfigError("Lifecycle category selectors must be unique")
         classified = set()

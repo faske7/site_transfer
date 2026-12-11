@@ -9,8 +9,11 @@ from time import monotonic, time
 from urllib.parse import urlsplit
 
 from .browser import origin
-from .cookie_consent import CONTROL_JS, ROOT_JS, handle_cookie_consent
-from .cookie_evidence import capture_viewport
+from .cookie_consent import CONTROL_JS, ROOT_JS, handle_cookie_consent, _roots
+from .cookie_discovery import (DiscoveryUnavailable, CHECKBOX_JS, main_document, same,
+    find_button, find_scope, preference_scope, discover_categories, REOPEN_ROOTS)
+from .consent_observation import ConsentObservation
+from .cookie_evidence import capture_viewport, inspect_banner
 from .page_readiness import check_cancelled, remaining_ms, pause
 from .pipeline import CaptureCancelled
 
@@ -141,10 +144,7 @@ def _control(root, selector, checkbox=False):
         raise LifecycleError("ambiguous_or_hidden_control")
     control = matches[0]
     if checkbox:
-        safe = control.evaluate("""el => el.isConnected && el.localName==='input' &&
-          el.type==='checkbox' && !el.form && !el.disabled &&
-          !el.closest('form,a,[role=link],[contenteditable],iframe,object,embed') &&
-          el.getRootNode()===document""")
+        safe = control.evaluate(CHECKBOX_JS)
     else:
         safe = control.evaluate(CONTROL_JS) and control.evaluate("el => el.getRootNode()===document")
     if not safe or not root.evaluate("(root,el)=>root.isConnected&&el.isConnected&&root.contains(el)", control):
@@ -162,10 +162,19 @@ def _visible(page, selector):
 def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
                       consent_config, branch, cancelled, *, original_store=None):
     cfg = consent_config["lifecycle"]
+    automatic = cfg.get("mode") == "automatic"
+    privacy = ConsentObservation(expected) if automatic else None
     deadline = monotonic() + BRANCH_SECONDS
     row = {"url": url, "viewport": viewport["name"], "branch": branch,
            "status": "partial", "steps": [], "limitations": list(LIMITATIONS),
            "storage_metadata_status": "sampled_when_available" if cfg.get("cookie_names") else "not_configured"}
+    if automatic:
+        row.update(mode="automatic", discovery_gaps=[],
+                   storage_metadata_status="redacted_context_sample",
+                   limitations=list(LIMITATIONS)+[
+                       "Automatic category labels are UI observations, not verified legal classifications.",
+                       "Anonymous storage and script aliases are scoped to one branch; no cross-context identity.",
+                       "Only supported main-document controls are exercised; unknown controls remain gaps."])
     gate = {"scroll_read_only": True}
     observer = ScriptObserver(cfg.get("optional_scripts", []), cfg.get("necessary_scripts", []))
     context = None
@@ -229,12 +238,13 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
                 for c in cfg["categories"]]
 
     def snapshot(phase, *, expect_none=False, expected_categories=None, observed_categories=None,
-                 banner_expected=None, banner_visible=None):
+                 banner_expected=None, banner_visible=None, component=None):
         wait_observation()
         if banner_expected is not None:
-            banner_visible = _visible(page, consent_config["banner_selector"])
+            banner_visible = bool(auto_banner(required=False)) if automatic else _visible(page, consent_config["banner_selector"])
         if expected_categories is not None:
-            observed_categories = categories()
+            observed_categories = (auto_category_states(preference_scope(page)) if automatic
+                                   else categories())
         image = capture_viewport(page, root, lifecycle_path(url, viewport["name"], branch, phase),
                                  budget(1500), cancelled)
         verify_location()
@@ -248,6 +258,13 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
         row["steps"].append({"phase": phase, "status": "observed" if passed else "failed",
                              "checks": checks, "image": image, "network": network,
                              "cookies": cookie_metadata(context, url, cfg.get("cookie_names", []))})
+        if automatic:
+            step = row["steps"][-1]
+            if component is not None:
+                step["component"] = component
+            step["observation"] = privacy.snapshot(context, page, url)
+            verify_location()
+            privacy.reset()
         observer.reset()
         if not passed:
             raise LifecycleError("state_assertion_or_evidence_failed")
@@ -255,6 +272,10 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
     def pre_choice_check(_budget=None):
         verify_location()
         row["pre_choice_network"] = observer.report(True)
+        if automatic:
+            row["pre_choice_observation"] = privacy.snapshot(context,page,url)
+            verify_location()
+            privacy.reset()
         observer.reset()
         if row["pre_choice_network"]["result"] == "optional_request_observed":
             raise LifecycleError("optional_request_before_choice")
@@ -263,61 +284,253 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
         button(cfg["reopen_root"], cfg["reopen_control"])
         snapshot(phase, expect_none=expect_none, expected_categories=desired)
 
+    def auto_banner(required=True):
+        roots, ambiguous = _roots(page, expected, consent_config)
+        if ambiguous or len(roots)>1:
+            raise LifecycleError("ambiguous_banner")
+        if not roots:
+            if required:
+                raise DiscoveryUnavailable("missing_banner")
+            return None
+        if not main_document(roots[0]):
+            raise DiscoveryUnavailable("unsupported_banner_scope")
+        return roots[0]
+
+    def await_discovery(find):
+        end = monotonic() + budget(3000)/1000
+        while remaining_ms(end):
+            check_cancelled(cancelled)
+            verify_location()
+            try:
+                return find()
+            except DiscoveryUnavailable as exc:
+                if not str(exc).startswith("missing_"):
+                    raise
+                code = str(exc)
+            pause(page, end, cancelled, 100)
+        raise DiscoveryUnavailable(locals().get("code","discovery_timeout"))
+
+    def component(scope):
+        return inspect_banner(scope, consent_config, budget(1000), cancelled)
+
+    def auto_category_states(scope):
+        return {k:bool(node.is_checked()) for k,node in discover_categories(scope).items()}
+
+    def click_discovered(scope, kind, target, rediscover=None):
+        verify_location()
+        if rediscover is not None:
+            new_scope, new_target = rediscover()
+            if not same(scope,new_scope) or not same(target,new_target):
+                raise DiscoveryUnavailable("changed_"+kind+"_scope")
+        if not same(target,find_button(scope,kind)):
+            raise DiscoveryUnavailable("changed_"+kind)
+        verify_location()
+        target.click(timeout=budget(2000),no_wait_after=True)
+        verify_location()
+
+    def open_automatic_preferences(phase, expected_states, expect_none):
+        try:
+            scope, target = await_discovery(lambda:find_scope(page,REOPEN_ROOTS,"preferences"))
+        except DiscoveryUnavailable as exc:
+            row["discovery_gaps"].append(str(exc))
+            return None
+        click_discovered(scope,"preferences",target,
+                         lambda:find_scope(page,REOPEN_ROOTS,"preferences"))
+        try:
+            prefs = await_discovery(lambda:preference_scope(page))
+        except DiscoveryUnavailable as exc:
+            row["discovery_gaps"].append(str(exc))
+            return None
+        report = component(prefs)
+        if report["status"] != "observed":
+            row["discovery_gaps"].append("preference_component_unavailable")
+            snapshot(phase,expect_none=expect_none,component=report)
+            return None
+        try:
+            observed = auto_category_states(prefs)
+        except DiscoveryUnavailable as exc:
+            row["discovery_gaps"].append(str(exc))
+            snapshot(phase,expect_none=expect_none,component=report)
+            return None
+        # Accept/reject expectations concern recognized labels only. For
+        # custom, preserve the exact declared-by-observation category set.
+        labels = sorted(observed)
+        if "observed_category_labels" in row and row["observed_category_labels"] != labels:
+            row["discovery_gaps"].append("category_set_changed")
+            snapshot(phase,expect_none=expect_none,observed_categories=observed,component=report)
+            return None
+        row["observed_category_labels"] = labels
+        desired_states = (dict.fromkeys(observed,expected_states)
+                          if isinstance(expected_states,bool) else expected_states)
+        snapshot(phase,expect_none=expect_none,expected_categories=desired_states,
+                 component=report)
+        return prefs
+
+    def auto_flow():
+        banner = await_discovery(auto_banner)
+        report = component(banner)
+        snapshot("fresh",expect_none=True,banner_expected=True,component=report)
+        if report["status"] != "observed":
+            raise DiscoveryUnavailable("pre_consent_component_unavailable")
+        desired_states = branch == "accept"
+        expect_none = branch == "reject"
+        if branch == "custom":
+            scope = auto_banner()
+            if not same(banner,scope):
+                raise DiscoveryUnavailable("banner_changed_after_analysis")
+            target = find_button(scope,"preferences")
+            click_discovered(scope,"preferences",target,
+                lambda:(current := auto_banner(),find_button(current,"preferences")))
+            prefs = await_discovery(lambda:preference_scope(page))
+            report = component(prefs)
+            try:
+                initial = discover_categories(prefs)
+            except DiscoveryUnavailable:
+                snapshot("preferences_open",expect_none=True,component=report)
+                raise
+            snapshot("preferences_open",expect_none=True,component=report,
+                     observed_categories={key:bool(node.is_checked()) for key,node in initial.items()})
+            if report["status"] != "observed":
+                raise DiscoveryUnavailable("preference_component_unavailable")
+            row["observed_category_labels"] = sorted(initial)
+            # A custom choice needs both an enabled and a disabled optional
+            # category; never guess the semantics of unknown controls.
+            if len(initial)<2:
+                raise DiscoveryUnavailable("mixed_categories_unavailable")
+            desired_states = {key:i==0 for i,key in enumerate(initial)}
+            row["automatic_custom_choice"] = desired_states
+            for key, enabled in desired_states.items():
+                verify_location()
+                current_scope = preference_scope(page)
+                if not same(prefs,current_scope):
+                    raise DiscoveryUnavailable("preferences_changed")
+                current = discover_categories(current_scope)
+                if set(current)!=set(initial) or not same(current[key],initial[key]):
+                    raise DiscoveryUnavailable("category_identity_changed")
+                if current[key].is_checked()!=enabled:
+                    current[key].click(timeout=budget(2000),no_wait_after=True)
+                    verify_location()
+            report = component(prefs)
+            snapshot("categories_selected",expect_none=True,
+                     expected_categories=desired_states,component=report)
+            if report["status"] != "observed":
+                raise DiscoveryUnavailable("preference_component_unavailable")
+            pre_choice_check()
+            click_discovered(prefs,"save",find_button(prefs,"save"),
+                lambda:(current := preference_scope(page),find_button(current,"save")))
+            expect_none = False
+        else:
+            options = dict(consent_config,strategy="accept_all" if branch=="accept" else "reject_optional",
+                           timeout_ms=budget(6000))
+            options.pop("selectors",None)
+            def verify_inspected(root,_budget):
+                if not same(banner,root):
+                    raise LifecycleError("banner_changed_after_analysis")
+                verify_location()
+            result = handle_cookie_consent(page,expected,options,cancelled,
+                                          before_click=pre_choice_check,inspect_root=verify_inspected)
+            row["preflight"] = {"status":result["status"],"code":result["code"]}
+            if result["status"]!="dismissed":
+                raise LifecycleError("preflight_choice_unverified")
+        snapshot("choice",expect_none=expect_none,banner_expected=False)
+        visit(reload=True)
+        snapshot("reload",expect_none=expect_none,banner_expected=False)
+        open_automatic_preferences("reload_preferences",desired_states,expect_none)
+        page.close()
+        return desired_states,expect_none
+
     desired = [branch == "accept" if branch != "custom" else c["custom_enabled"]
-               for c in cfg["categories"]]
+               for c in cfg.get("categories",[])]
     no_optional = not any(desired)
     try:
+        if automatic and cfg.get("allow_accept_all") is not True:
+            raise LifecycleError("automatic_lifecycle_not_authorized")
         context = context_factory(browser, viewport, expected, network_gate=gate)
         context.on("request", observer.request)
+        if automatic:
+            context.on("request",privacy.request)
         page = new_page()
         visit()
-        # Wait for explicitly reviewed banner before first screenshot.
-        _unique_visible(page, consent_config["banner_selector"], monotonic()+budget(4000)/1000, cancelled)
-        snapshot("fresh", expect_none=True, banner_expected=True)
-        if branch == "custom":
-            button(consent_config["banner_selector"], cfg["open_preferences"])
-            snapshot("preferences_open", expect_none=True, observed_categories=categories())
-            for c in cfg["categories"]:
-                scope = _root(page, cfg["preferences_root"], monotonic()+budget(3000)/1000, cancelled)
-                control = _control(scope, c["selector"], checkbox=True)
-                if control.is_checked() != c["custom_enabled"]:
-                    verify_location()
-                    control.click(timeout=budget(2000), no_wait_after=True)
-                    verify_location()
-            snapshot("categories_selected", expect_none=True, expected_categories=desired)
-            pre_choice_check()
-            button(cfg["preferences_root"], cfg["save_preferences"])
+        if automatic:
+            desired_states,expect_none = auto_flow()
+            page = new_page()
+            visit()
+            snapshot("revisit",expect_none=expect_none,banner_expected=False)
+            prefs = open_automatic_preferences("revisit_preferences",desired_states,expect_none)
+            if branch=="accept":
+                if prefs is None:
+                    row["discovery_gaps"].append("withdraw_preferences_unavailable")
+                else:
+                    try:
+                        target = find_button(prefs,"withdraw")
+                    except DiscoveryUnavailable as exc:
+                        row["discovery_gaps"].append(str(exc))
+                    else:
+                        row["pre_withdraw_network"] = observer.report(False)
+                        row["pre_withdraw_observation"] = privacy.snapshot(context,page,url)
+                        verify_location()
+                        privacy.reset()
+                        observer.reset()
+                        click_discovered(prefs,"withdraw",target,
+                            lambda:(current := preference_scope(page),find_button(current,"withdraw")))
+                        snapshot("withdraw",expect_none=True,banner_expected=False)
+                        visit(reload=True)
+                        snapshot("withdraw_reload",expect_none=True,banner_expected=False)
+                        open_automatic_preferences("withdraw_preferences",False,True)
+            row["status"] = "partial" if row["discovery_gaps"] else "observed"
+            row["code"] = "automatic_discovery_incomplete" if row["discovery_gaps"] else "bounded_ui_sequence_observed"
         else:
-            # Reuse the original guarded consent handler; custom action navigation
-            # stays blocked, including automatic document reload in this mode.
-            options = dict(consent_config, strategy="accept_all" if branch == "accept" else "reject_optional",
-                           detect_automatically=False, timeout_ms=budget(6000))
-            options.pop("selectors", None)
-            result = handle_cookie_consent(page, expected, options, cancelled, before_click=pre_choice_check)
-            row["preflight"] = {"status": result["status"], "code": result["code"]}
-            if result["status"] != "dismissed":
-                raise LifecycleError("preflight_choice_unverified")
-        snapshot("choice", expect_none=no_optional, banner_expected=False)
-        visit(reload=True)
-        snapshot("reload", expect_none=no_optional, banner_expected=False)
-        reopen("reload_preferences", desired, no_optional)
-        page.close()
-        page = new_page()
-        visit()
-        snapshot("revisit", expect_none=no_optional, banner_expected=False)
-        reopen("revisit_preferences", desired, no_optional)
-        if branch == "accept":
-            row["pre_withdraw_network"] = observer.report(False)
-            observer.reset()
-            button(cfg["preferences_root"], cfg["withdraw_control"])
-            snapshot("withdraw", expect_none=True, banner_expected=False)
+            # Wait for explicitly reviewed banner before first screenshot.
+            _unique_visible(page, consent_config["banner_selector"], monotonic()+budget(4000)/1000, cancelled)
+            snapshot("fresh", expect_none=True, banner_expected=True)
+            if branch == "custom":
+                button(consent_config["banner_selector"], cfg["open_preferences"])
+                snapshot("preferences_open", expect_none=True, observed_categories=categories())
+                for c in cfg["categories"]:
+                    scope = _root(page, cfg["preferences_root"], monotonic()+budget(3000)/1000, cancelled)
+                    control = _control(scope, c["selector"], checkbox=True)
+                    if control.is_checked() != c["custom_enabled"]:
+                        verify_location()
+                        control.click(timeout=budget(2000), no_wait_after=True)
+                        verify_location()
+                snapshot("categories_selected", expect_none=True, expected_categories=desired)
+                pre_choice_check()
+                button(cfg["preferences_root"], cfg["save_preferences"])
+            else:
+                # Reuse the original guarded consent handler; custom action navigation
+                # stays blocked, including automatic document reload in this mode.
+                options = dict(consent_config, strategy="accept_all" if branch == "accept" else "reject_optional",
+                               detect_automatically=False, timeout_ms=budget(6000))
+                options.pop("selectors", None)
+                result = handle_cookie_consent(page, expected, options, cancelled, before_click=pre_choice_check)
+                row["preflight"] = {"status": result["status"], "code": result["code"]}
+                if result["status"] != "dismissed":
+                    raise LifecycleError("preflight_choice_unverified")
+            snapshot("choice", expect_none=no_optional, banner_expected=False)
             visit(reload=True)
-            snapshot("withdraw_reload", expect_none=True, banner_expected=False)
-            reopen("withdraw_preferences", [False]*len(desired), True)
-        row["status"] = "observed"
-        row["code"] = "bounded_ui_sequence_observed"
+            snapshot("reload", expect_none=no_optional, banner_expected=False)
+            reopen("reload_preferences", desired, no_optional)
+            page.close()
+            page = new_page()
+            visit()
+            snapshot("revisit", expect_none=no_optional, banner_expected=False)
+            reopen("revisit_preferences", desired, no_optional)
+            if branch == "accept":
+                row["pre_withdraw_network"] = observer.report(False)
+                observer.reset()
+                button(cfg["preferences_root"], cfg["withdraw_control"])
+                snapshot("withdraw", expect_none=True, banner_expected=False)
+                visit(reload=True)
+                snapshot("withdraw_reload", expect_none=True, banner_expected=False)
+                reopen("withdraw_preferences", [False]*len(desired), True)
+            row["status"] = "observed"
+            row["code"] = "bounded_ui_sequence_observed"
     except CaptureCancelled:
         raise
+    except DiscoveryUnavailable as exc:
+        if automatic:
+            row["discovery_gaps"].append(str(exc))
+        row["code"] = str(exc)
     except LifecycleError as exc:
         row["code"] = str(exc)
     except Exception:

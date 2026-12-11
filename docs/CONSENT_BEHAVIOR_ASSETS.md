@@ -57,3 +57,7 @@ python -m pytest tests/test_cookie_evidence.py tests/test_cookie_consent.py test
 python -m pytest -v
 ```
 A specifically authorized live reference and actual reviewed selectors must be supplied before live acceptance.
+
+
+## PR-20.7 follow-up — automatic discovery (draft)
+20.7A–E implementation authored: existing pre-click scope sample and PNG, automatic main-document control discovery (explicit opt-in mode), existing isolated lifecycle branches, redacted context-local storage/network observations, phase evidence and gap links in transfer Handoff. Supported controls are deliberately conservative; unknown labels, optional categories, reopen/withdraw, script classifications and unsupported CMP mechanisms remain gaps. No new crawler or expanded network policy. See COOKIE_CONSENT.md and TRANSFER_HANDOFF.md. User deferred all testing until implementation complete. 20.7F targeted/full and live acceptance not run; keep draft.

@@ -96,3 +96,54 @@ def selected_cookie_files(manifest):
                     artifact.get("cookie_consent", {}).get("strategy") != row["strategy"]):
                 raise ValueError("Consent baseline differs from registry")
     return files
+
+
+def inspect_banner(root, config, budget_ms, cancelled):
+    """Bounded component sample; recognized choices are not action grants."""
+    from .cookie_consent import _controls
+    from .measurements import measure_scope
+    from .cookie_discovery import recognized_controls, DiscoveryUnavailable, main_document
+    from time import monotonic
+
+    if cancelled():
+        raise CaptureCancelled("Consent analysis cancelled")
+    if budget_ms < 250:
+        return {"status":"unavailable","code":"consent_analysis_budget_exhausted"}
+    deadline = monotonic() + min(budget_ms, 1000) / 1000
+    try:
+        sample = measure_scope(root)
+        if cancelled():
+            raise CaptureCancelled("Consent analysis cancelled")
+        if not sample["elements"] or monotonic() >= deadline:
+            return {"status":"unavailable","code":"consent_analysis_incomplete"}
+        choices = {}
+        for strategy in ("reject_optional", "necessary_only", "accept_all"):
+            if cancelled():
+                raise CaptureCancelled("Consent analysis cancelled")
+            if monotonic() >= deadline:
+                choices[strategy] = "not_attempted"
+                continue
+            controls, ambiguous = _controls(root, config, strategy)
+            choices[strategy] = ("ambiguous" if ambiguous else
+                                 "recognized_unique" if len(controls)==1 else "not_detected")
+        controls = []
+        controls_status = "not_attempted"
+        if monotonic() < deadline:
+            try:
+                if main_document(root):
+                    controls = recognized_controls(root)
+                    controls_status = "observed"
+                else:
+                    controls_status = "unsupported_scope"
+            except DiscoveryUnavailable:
+                controls_status = "inconclusive"
+        return {"schema_version":1,"status":"observed","kind":"pre_consent_component",
+                "measurements":sample,"choices":choices,"controls":controls,
+                "controls_status":controls_status,
+                "not_verified":["preference_controls","category_semantics","reopen_control",
+                                "withdraw_control","script_classification","storage_metadata",
+                                "complete_dom_coverage"]}
+    except CaptureCancelled:
+        raise
+    except Exception:
+        return {"status":"unavailable","code":"consent_analysis_failed"}

@@ -98,7 +98,8 @@ def cookie_graph(g, manifest):
         if index is not None:
             artifact = manifest["artifacts"][index]
             after = g.image(dict(artifact, status="captured"))
-        task = g.task("cookie", f"baseline-{i}", "review_required" if before and after else "blocked",
+        dismissed = row.get("outcome") == "dismissed"
+        task = g.task("cookie", f"baseline-{i}", "review_required" if before and after and dismissed else "blocked",
                       [ref]+[x for x in (before,after) if x], [foundation],
                       ("Compare captured banner and prepared baseline at recorded viewport.",
                        "Prepared baseline is not an immediate post-click screenshot."))
@@ -106,11 +107,53 @@ def cookie_graph(g, manifest):
             g.gap("cookie", f"baseline-{i}", "banner_before_missing", [ref], task)
         if not after:
             g.gap("cookie", f"baseline-{i}", "prepared_baseline_missing", [ref], task)
+        if not dismissed:
+            g.gap("cookie", f"baseline-{i}", "dismissal_not_verified", [ref], task)
         for code in sorted(set(row.get("not_verified", []))):
             # Baseline limitations are not a claim that lifecycle failed.
             g.gap("cookie", f"baseline-{i}", "baseline_only:"+code, [ref], task, False)
+        discovery = row.get("analysis")
+        analysis_ref = None
+        if discovery is not None:
+            analysis_ref = g.ref(CAPTURE, f"/cookie_evidence/{i}/analysis")
+            analysis_task = g.task("cookie", f"pre-consent-analysis-{i}",
+                "review_required" if discovery.get("status")=="observed" and before else "blocked",
+                [analysis_ref]+([before] if before else []), [foundation],
+                ("Reproduce only sampled pre-click component hierarchy, geometry and computed styles.",
+                 "Recognized choices are observations, not authority to click unknown controls."))
+            if discovery.get("status")!="observed":
+                g.gap("cookie", f"analysis-{i}", "pre_consent_analysis_missing", [analysis_ref], analysis_task)
+            if not before:
+                g.gap("cookie", f"analysis-{i}", "pre_consent_image_missing", [analysis_ref], analysis_task)
+            if discovery.get("controls_status") not in (None,"observed"):
+                g.gap("cookie", f"analysis-{i}", "control_discovery_incomplete", [analysis_ref], analysis_task, False)
+            for kind,status in sorted(discovery.get("choices",{}).items()):
+                if status != "recognized_unique":
+                    g.gap("cookie",f"analysis-{i}", "choice_"+kind+":"+status,[analysis_ref],analysis_task,False)
+            for code in discovery.get("not_verified", []):
+                g.gap("cookie", f"analysis-{i}", "pre_consent:"+code, [analysis_ref], analysis_task, False)
+        observation_ref = None
+        if "observation" in row:
+            observation_ref = g.ref(CAPTURE,f"/cookie_evidence/{i}/observation")
+            obs = row["observation"]
+            complete_sample = all(k in obs for k in ("before_choice","after_handler")) and obs.get("click_completed") is True
+            observation_task = g.task("cookie",f"baseline-observation-{i}",
+                "review_required" if complete_sample else "blocked",[observation_ref],[foundation],
+                ("Compare only redacted context-local storage aliases and request-attempt counts.",
+                 "No inferred category classification, execution or retention policy."))
+            if not complete_sample:
+                g.gap("cookie",f"baseline-observation-{i}","before_after_observation_incomplete",
+                      [observation_ref],observation_task)
+            for phase in ("before_choice","after_handler"):
+                record = obs.get(phase,{})
+                if record.get("storage",{}).get("status")!="observed" or record.get("storage",{}).get("truncated"):
+                    g.gap("cookie",f"baseline-observation-{i}-{phase}","storage_sample_incomplete",[observation_ref],observation_task,False)
+                if record.get("network",{}).get("truncated"):
+                    g.gap("cookie",f"baseline-observation-{i}-{phase}","request_sample_truncated",[observation_ref],observation_task,False)
         rows.append({"record": ref, "before": before, "prepared_baseline": after,
-                     "task_id": task, "kind": "baseline", "viewport":row["viewport"]})
+                     "task_id": task, "kind": "baseline", "viewport":row["viewport"],
+                     **({"analysis":analysis_ref} if analysis_ref else {}),
+                     **({"observation":observation_ref} if observation_ref else {})})
     groups = {}
     for i,row in enumerate(manifest.get("cookie_lifecycle", [])):
         ref = g.ref(CAPTURE, f"/cookie_lifecycle/{i}")
@@ -130,8 +173,28 @@ def cookie_graph(g, manifest):
         for j, step in enumerate(observed):
             step_ref = g.ref(CAPTURE, f"/cookie_lifecycle/{i}/steps/{j}")
             image = g.image(step["image"])
-            phases.append({"phase":step["phase"],"status":step["status"],"record":step_ref,
-                           "image":image,"network_result":step.get("network",{}).get("result","unknown")})
+            phase_entry = {"phase":step["phase"],"status":step["status"],"record":step_ref,
+                           "image":image,"network_result":step.get("network",{}).get("result","unknown")}
+            if "component" in step:
+                component_ref = g.ref(CAPTURE,f"/cookie_lifecycle/{i}/steps/{j}/component")
+                available = step["component"].get("status")=="observed" and image is not None
+                component_task = g.task("cookie",f"branch-{i}-component-{j}",
+                    "review_required" if available else "blocked",
+                    [component_ref]+([image] if image else []),[foundation],
+                    ("Implement only the sampled component state and recognized control labels.",
+                     "Unknown category semantics and unobserved transitions require review."))
+                if not available:
+                    g.gap("cookie",f"branch-{i}-component-{j}","component_evidence_incomplete",[component_ref],component_task)
+                phase_entry.update(component=component_ref,component_task_id=component_task)
+            if "observation" in step:
+                observation_ref = g.ref(CAPTURE,f"/cookie_lifecycle/{i}/steps/{j}/observation")
+                phase_entry["observation"] = observation_ref
+                obs = step["observation"]
+                if obs.get("storage",{}).get("status")!="observed" or obs.get("storage",{}).get("truncated"):
+                    g.gap("cookie",f"branch-{i}-observation-{j}","storage_sample_incomplete",[observation_ref],task,False)
+                if obs.get("network",{}).get("truncated"):
+                    g.gap("cookie",f"branch-{i}-observation-{j}","request_sample_truncated",[observation_ref],task,False)
+            phases.append(phase_entry)
             if step["status"] != "observed" or image is None:
                 g.gap("cookie", f"branch-{i}-step-{j}", "phase_incomplete", [step_ref], task)
         for phase in expected:
@@ -139,6 +202,9 @@ def cookie_graph(g, manifest):
                 g.gap("cookie", f"branch-{i}-{phase}", "phase_not_observed", [ref], task)
         if not complete:
             g.gap("cookie", f"branch-{i}", "branch_incomplete", [ref], task)
+            if row.get("mode")=="automatic":
+                for code in sorted(set(row.get("discovery_gaps",[])+[row.get("code","unknown")])):
+                    g.gap("cookie",f"branch-{i}","discovery:"+code,[ref],task)
         # UI observation and optional-script evidence are independent tasks.
         network_ok = row.get("network_status") == "no_declared_optional_request_observed"
         network_task = g.task("cookie", f"branch-{i}-network",
@@ -149,8 +215,12 @@ def cookie_graph(g, manifest):
             g.gap("cookie", f"branch-{i}", "negative_request_check_not_established", [ref], network_task)
         if not complete:
             g.gap("cookie", f"branch-{i}", "network_prerequisite_incomplete", [ref], network_task)
-        if row.get("storage_metadata_status") != "sampled_when_available" or not any(
-                c.get("present") for s in observed for c in s.get("cookies", [])):
+        if row.get("mode")=="automatic":
+            has_metadata = any(s.get("observation",{}).get("storage",{}).get("cookies") for s in observed)
+        else:
+            has_metadata = row.get("storage_metadata_status")=="sampled_when_available" and any(
+                c.get("present") for s in observed for c in s.get("cookies",[]))
+        if not has_metadata:
             g.gap("cookie", f"branch-{i}", "expiry_metadata_unavailable", [ref], task, False)
         rows.append({"kind":"lifecycle","branch":branch,"record":ref,"phases":phases,
                      "task_id":task,"network_task_id":network_task,"viewport":row["viewport"],
@@ -391,6 +461,9 @@ def export_transfer(job,reports,selected,derived):
     for name,body in (
         ("COOKIE_CONSENT.md",[
             "Use graph.cookie and capture-manifest.json JSON pointers for observed before/baseline and lifecycle phases.",
+            "Baseline analysis and lifecycle component pointers contain scoped measurements, relative DOM paths and recognized consent labels. Read the referenced record and matching PNG before implementing.",
+            "Automatic discovery exercises only unique supported controls; missing/ambiguous controls and unsupported category labels are explicit gaps, not evidence of absence.",
+            "Observation pointers contain context-local cookie aliases and metadata, storage entry counts and bounded request-attempt counts. Aliases cannot be compared across branches.",
             "Implement target-owned consent storage, never reference values. Expiry samples are not policy.",
             "Request counts do not prove execution or complete tracking prevention. Read recorded gaps.",
         ]),
