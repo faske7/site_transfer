@@ -77,7 +77,7 @@ def recognized_controls(root):
             from .cookie_consent import ACCEPT, REJECT, NECESSARY
             allowed = ACCEPT | REJECT | NECESSARY | set().union(*LABELS.values())
             result.append({"kinds": kinds, "label": label if label in allowed else None,
-                           "rect": node.bounding_box()})
+                           "rect_viewport_css_px": node.bounding_box()})
     return result
 
 
