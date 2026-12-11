@@ -11,14 +11,16 @@ MAX_DISPATCH = 12
 MAX_ATTEMPTS = 3
 
 
-def create(job_id, project_id, pipeline=False):
+def create(job_id, project_id, pipeline=False, capture_mode="full"):
+    if capture_mode not in ("full", "cookie_only") or (capture_mode == "cookie_only" and pipeline):
+        raise ValueError("Invalid capture mode or pipeline")
     with connect() as conn:
         # Match the approval editor lock before creating a new active stage.
         conn.execute("SELECT id FROM projects WHERE id=%s FOR UPDATE",(project_id,)).fetchone()
         return conn.execute("""
-            INSERT INTO capture_jobs (id, project_id, pipeline_enabled, kit_status)
-            VALUES (%s,%s,%s,%s) RETURNING *
-        """, (job_id,project_id,pipeline,"pending" if pipeline else "not_requested")).fetchone()
+            INSERT INTO capture_jobs (id, project_id, pipeline_enabled, kit_status, capture_mode)
+            VALUES (%s,%s,%s,%s,%s) RETURNING *
+        """, (job_id,project_id,pipeline,"pending" if pipeline else "not_requested",capture_mode)).fetchone()
 
 
 def get(project_id, job_id):
@@ -110,11 +112,11 @@ def retry_capture(project_id,job_id):
         if existing is not None:
             return existing
         return conn.execute("""
-            INSERT INTO capture_jobs(id,project_id,pipeline_enabled,kit_status,attempt,retry_of)
-            VALUES(%s,%s,%s,%s,%s,%s) RETURNING *
+            INSERT INTO capture_jobs(id,project_id,pipeline_enabled,kit_status,attempt,retry_of,capture_mode)
+            VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING *
         """,(uuid4(),project_id,previous["pipeline_enabled"],
              "pending" if previous["pipeline_enabled"] else "not_requested",
-             previous["attempt"]+1,job_id)).fetchone()
+             previous["attempt"]+1,job_id,previous["capture_mode"])).fetchone()
 
 
 def request_kit(project_id,job_id):
@@ -125,7 +127,7 @@ def request_kit(project_id,job_id):
             UPDATE capture_jobs SET kit_status='pending',kit_info='{}',dispatch_attempts=0,
                 dispatch_after=now(),updated_at=now()
             WHERE project_id=%s AND id=%s AND status IN ('completed','partial')
-                AND kit_status IN ('not_requested','failed') AND NOT cancel_requested
+                AND capture_mode='full' AND kit_status IN ('not_requested','failed') AND NOT cancel_requested
                 AND kit_attempt<%s RETURNING *
         """,(project_id,job_id,MAX_ATTEMPTS)).fetchone()
 
