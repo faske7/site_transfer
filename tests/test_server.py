@@ -110,3 +110,50 @@ def test_cached_social_kit_revoked_grant_blocks_download(client,monkeypatch,conf
         raise ValueError("Original social asset approval missing")
     monkeypatch.setattr(social,"require_current_grants",denied)
     assert client.get(f"/api/v1/projects/{PROJECT}/captures/{RUN}/pipeline-kit").status_code==409
+
+def test_cookie_only_start_requires_explicit_authorization(client, monkeypatch, config):
+    url = f"/api/v1/projects/{PROJECT}/captures"
+    calls = []
+    monkeypatch.setattr(api.db, "get_project", lambda *_: {"config": config})
+    def create(job_id, project_id, **kwargs):
+        calls.append(kwargs)
+        return {"id": job_id, "capture_mode": kwargs.get("capture_mode", "full")}
+    monkeypatch.setattr(api.jobs, "create", create)
+    for payload in [
+        {"authorized": True, "capture_mode": "cookie_only"},
+        {"authorized": True, "capture_mode": "cookie_only", "allow_accept_all": False},
+        {"authorized": True, "capture_mode": "cookie_only", "allow_accept_all": 1},
+        {"authorized": True, "capture_mode": "cookie_only", "allow_accept_all": True, "pipeline": True},
+    ]:
+        assert client.post(url, json=payload).status_code == 422
+    assert calls == []
+    assert client.post(url, json={"authorized": True, "capture_mode": "cookie_only",
+                                 "allow_accept_all": True}).json()["capture_mode"] == "cookie_only"
+    assert client.post(url, json={"authorized": True}).json()["capture_mode"] == "full"
+    assert calls == [{"capture_mode": "cookie_only"}, {"pipeline": False}]
+
+
+def test_cookie_only_retry_requires_accept_and_keeps_mode(client, monkeypatch):
+    url = f"/api/v1/projects/{PROJECT}/captures/{RUN}/retry"
+    calls = []
+    monkeypatch.setattr(api.jobs, "get", lambda *_: {"capture_mode": "cookie_only"})
+    def retry(*args):
+        calls.append(args)
+        return {"capture_mode": "cookie_only"}
+    monkeypatch.setattr(api.jobs, "retry_capture", retry)
+    assert client.post(url, json={"authorized": True}).status_code == 422
+    assert calls == []
+    assert client.post(url, json={"authorized": True, "allow_accept_all": True}).status_code == 202
+    assert len(calls) == 1
+
+
+def test_cookie_download_rejects_other_mode_and_nonterminal(client, monkeypatch):
+    prefix = f"/api/v1/projects/{PROJECT}/captures/{RUN}"
+    job = {"capture_mode": "full", "status": "completed", "manifest": {}}
+    monkeypatch.setattr(api.jobs, "get", lambda *_: job)
+    assert client.get(prefix + "/cookie-evidence").status_code == 404
+    assert client.get(prefix + "/cookie-screenshots/0").status_code == 404
+    job.update(capture_mode="cookie_only", status="running")
+    assert client.get(prefix + "/cookie-evidence").status_code == 409
+    assert client.get(prefix + "/cookie-screenshots/-1").status_code == 404
+

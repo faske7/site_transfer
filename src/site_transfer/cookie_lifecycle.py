@@ -160,7 +160,7 @@ def _visible(page, selector):
 
 
 def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
-                      consent_config, branch, cancelled, *, original_store=None):
+                      consent_config, branch, cancelled, *, original_store=None, capture_unrecognized=False):
     cfg = consent_config["lifecycle"]
     automatic = cfg.get("mode") == "automatic"
     privacy = ConsentObservation(expected) if automatic else None
@@ -367,7 +367,22 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
         return prefs
 
     def auto_flow():
-        banner = await_discovery(auto_banner)
+        try:
+            banner = await_discovery(auto_banner)
+        except (DiscoveryUnavailable, LifecycleError) as exc:
+            # Dedicated cookie diagnostics retain an unverified fresh view even
+            # if no unique supported banner was identified. Never click it.
+            if capture_unrecognized and str(exc) in ("missing_banner", "ambiguous_banner", "unsupported_banner_scope"):
+                try:
+                    snapshot("fresh", expect_none=True,
+                             component={"status": "unavailable", "code": str(exc)})
+                except CaptureCancelled:
+                    raise
+                except Exception:
+                    pass
+                if row["steps"]:
+                    row["steps"][-1]["status"] = "failed"
+            raise
         report = component(banner)
         snapshot("fresh",expect_none=True,banner_expected=True,component=report)
         if report["status"] != "observed":

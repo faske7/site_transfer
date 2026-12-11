@@ -240,3 +240,22 @@ def test_pending_kit_blocks_approval_edit(registry):
         db.update_social_approvals(project,[],[])
     assert jobs.request_cancel(project,job)
     assert db.update_social_approvals(project,[],[])
+
+def test_cookie_only_persisted_mode_and_retry(registry):
+    project, connect = registry
+    assert db.ready()
+    job = uuid4()
+    created = jobs.create(job, project, capture_mode="cookie_only")
+    assert created["capture_mode"] == "cookie_only"
+    assert created["kit_status"] == "not_requested"
+    owner = jobs.claim(job)
+    assert owner["capture_mode"] == "cookie_only"
+    jobs.finish(job, owner["owner_token"], "failed")
+    retry = jobs.retry_capture(project, job)
+    assert retry["capture_mode"] == "cookie_only"
+    assert retry["id"] != job
+    owner = jobs.claim(retry["id"])
+    jobs.finish(retry["id"], owner["owner_token"], "partial")
+    assert jobs.request_kit(project, retry["id"]) is None
+    assert jobs.create(uuid4(), project)["capture_mode"] == "full"
+

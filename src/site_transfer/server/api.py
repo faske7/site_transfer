@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from site_transfer.config import ConfigError, validate_config
+from site_transfer.cookie_capture import MODE, cookie_options, cookie_images, build_cookie_archive
 from site_transfer.documentation import initialize_project
 from . import db, jobs, comparisons
 from threading import Lock
@@ -121,13 +122,24 @@ def create(payload: dict = Body(...)):
 
 @app.post("/api/v1/projects/{project_id}/captures", status_code=202)
 def start_capture(project_id: UUID, payload: dict = Body(...)):
-    if payload not in ({"authorized": True}, {"authorized": True, "pipeline": True}):
-        raise HTTPException(status_code=422, detail="Confirm authorization to capture the reference")
-    if db.get_project(project_id) is None:
+    cookie_only = (payload == {"authorized": True, "capture_mode": MODE, "allow_accept_all": True}
+                   and payload.get("authorized") is True and payload.get("allow_accept_all") is True)
+    if not cookie_only and payload not in ({"authorized": True}, {"authorized": True, "pipeline": True}):
+        raise HTTPException(status_code=422, detail="Confirm capture authorization and, for cookie-only, all consent branches")
+    project = db.get_project(project_id)
+    if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
+    if cookie_only:
+        try:
+            cookie_options(project["config"])
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Cookie capture configuration invalid: " + str(exc)[:160]) from exc
     job_id = uuid4()
     try:
-        item = jobs.create(job_id, project_id, pipeline=payload.get('pipeline', False))
+        if cookie_only:
+            item = jobs.create(job_id, project_id, capture_mode=MODE)
+        else:
+            item = jobs.create(job_id, project_id, pipeline=payload.get('pipeline', False))
     except psycopg.errors.UniqueViolation as exc:
         raise HTTPException(status_code=409, detail="A capture is already active") from exc
     # Durable queued row is the dispatch intent; no broker call in HTTP transaction.
@@ -288,12 +300,55 @@ def social_approvals(project_id: UUID, payload: dict=Body(...)):
     return {"approvals":item["config"].get("assets",{}).get("social_original_approvals",[])}
 
 
+@app.get("/api/v1/projects/{project_id}/captures/{job_id}/cookie-screenshots/{index}")
+def cookie_screenshot(project_id: UUID, job_id: UUID, index: int):
+    job = jobs.get(project_id, job_id)
+    if job is None or job.get("capture_mode") != MODE:
+        raise HTTPException(status_code=404, detail="Cookie capture not found")
+    try:
+        files = list(cookie_images(job["manifest"]).items())
+        if index < 0 or index >= len(files):
+            raise ValueError("Screenshot unavailable")
+        name, checksum = files[index]
+        path = evidence_file(run_root(project_id, job_id), name)
+        if digest(path) != checksum:
+            raise ValueError("Screenshot checksum mismatch")
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=404, detail="Cookie screenshot unavailable") from exc
+    return FileResponse(path, media_type="image/png",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/api/v1/projects/{project_id}/captures/{job_id}/cookie-evidence")
+def cookie_evidence_archive(project_id: UUID, job_id: UUID):
+    job = jobs.get(project_id, job_id)
+    if job is None or job.get("capture_mode") != MODE:
+        raise HTTPException(status_code=404, detail="Cookie capture not found")
+    if job["status"] not in ("completed", "partial"):
+        raise HTTPException(status_code=409, detail="Select a terminal cookie-only capture")
+    with NamedTemporaryFile(suffix=".zip", delete=False) as handle:
+        path = Path(handle.name)
+    try:
+        build_cookie_archive(job, run_root(project_id, job_id), path)
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        path.unlink(missing_ok=True)
+        raise HTTPException(status_code=422, detail="Cookie evidence unavailable: " + str(exc)[:160]) from exc
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return FileResponse(path, media_type="application/zip", filename=f"cookie-evidence-{job_id}.zip",
+                        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+                        background=BackgroundTask(path.unlink, missing_ok=True))
+
+
 @app.get("/api/v1/projects/{project_id}/captures/{job_id}/reference-kit")
 def reference_kit(project_id: UUID, job_id: UUID):
     job = jobs.get(project_id, job_id)
     project = db.get_project(project_id)
     if job is None or project is None:
         raise HTTPException(status_code=404, detail="Capture not found")
+    if job.get("capture_mode") == MODE:
+        raise HTTPException(status_code=409, detail="Use the cookie evidence archive for this capture")
     if job["status"] not in ("completed", "partial"):
         raise HTTPException(status_code=409, detail="Select a completed or partial capture")
     with NamedTemporaryFile(suffix=".zip", delete=False) as handle:
@@ -376,10 +431,12 @@ def retry_kit(project_id: UUID, job_id: UUID):
 
 @app.post("/api/v1/projects/{project_id}/captures/{job_id}/retry",status_code=202)
 def retry_capture(project_id: UUID,job_id: UUID,payload: dict=Body(...)):
-    if payload!={"authorized":True}:
-        raise HTTPException(status_code=422,detail="Confirm authorization to repeat capture")
-    if jobs.get(project_id,job_id) is None:
+    previous = jobs.get(project_id,job_id)
+    if previous is None:
         raise HTTPException(status_code=404,detail="Capture not found")
+    expected = {"authorized": True, "allow_accept_all": True} if previous.get("capture_mode") == MODE else {"authorized": True}
+    if payload != expected or payload.get("authorized") is not True or (previous.get("capture_mode") == MODE and payload.get("allow_accept_all") is not True):
+        raise HTTPException(status_code=422,detail="Confirm authorization to repeat capture and all consent branches when applicable")
     try:
         item=jobs.retry_capture(project_id,job_id)
     except psycopg.errors.UniqueViolation as exc:
