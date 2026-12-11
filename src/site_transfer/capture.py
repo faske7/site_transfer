@@ -162,7 +162,7 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                     left = budget - int((monotonic() - started) * 1000)
                     snapshot_before(min(1500, left))
                     observation["before_choice"] = privacy.snapshot(context,page,url)
-                    if lifecycle_config.get("mode") == "automatic":
+                    if lifecycle_config.get("enabled") and lifecycle_config.get("mode") == "automatic":
                         return analysis["status"] == "observed" and before["status"] == "captured"
                     return None
                 def before_choice(budget):
