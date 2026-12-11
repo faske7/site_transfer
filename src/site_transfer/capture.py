@@ -22,6 +22,8 @@ from .pipeline import CaptureCancelled
 from .reliable_capture import capture_png, QualityFailure
 from .cookie_consent import handle_cookie_consent, consent_unresolved, consent_quality
 from .cookie_evidence import capture_before, inspect_banner, GAPS as CONSENT_GAPS
+from .consent_observation import ConsentObservation
+from time import monotonic
 from .cookie_lifecycle import capture_lifecycle, BRANCHES
 from .scroll_timeline import capture_timeline, LIMITATIONS as TIMELINE_LIMITATIONS
 from urllib.parse import urlsplit
@@ -151,13 +153,22 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                 evidence = consent_evidence_enabled and index == 0
                 before = {"status":"unavailable","code":"no_verified_preclick_state"}
                 analysis = {"status":"unavailable","code":"no_recognized_root"}
+                privacy = ConsentObservation(expected) if evidence else None
+                observation = {}
                 def analyse_before(banner, budget):
-                    analysis.clear()
-                    from time import monotonic
                     started = monotonic()
+                    analysis.clear()
                     analysis.update(inspect_banner(banner, consent_config, min(1000, budget), cancelled))
                     left = budget - int((monotonic() - started) * 1000)
                     snapshot_before(min(1500, left))
+                    observation["before_choice"] = privacy.snapshot(context,page,url)
+                    if lifecycle_config.get("mode") == "automatic":
+                        return analysis["status"] == "observed" and before["status"] == "captured"
+                    return None
+                def before_choice(budget):
+                    snapshot_before(budget)
+                    observation["before_choice"] = privacy.snapshot(context,page,url)
+                    privacy.reset()
                 def snapshot_before(budget):
                     if before["status"] == "captured":
                         return
@@ -166,6 +177,8 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                         before.pop("code", None)
                 context = context_for(browser, viewport, expected)
                 try:
+                    if privacy is not None:
+                        context.on("request",privacy.request)
                     page = context.new_page()
                     if original_store is not None:
                         original_store.attach(page, url, viewport["name"], "baseline")
@@ -174,9 +187,13 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                     if response is None or response.status >= 400 or origin(page.url) != expected:
                         raise ValueError("Page failed or redirected outside source origin")
                     if evidence:
-                        consent = handle_cookie_consent(page, expected, consent_config, cancelled, before_click=snapshot_before, inspect_root=analyse_before)
+                        consent = handle_cookie_consent(page, expected, consent_config, cancelled, before_click=before_choice, inspect_root=analyse_before)
                     else:
                         consent = handle_cookie_consent(page, expected, consent_config, cancelled)
+                    if privacy is not None and consent["code"]!="navigation_changed":
+                        observation["after_handler"] = privacy.snapshot(context,page,url)
+                        observation["clicked"] = consent.get("clicked",False)
+                        observation["click_completed"] = consent.get("click_completed",False)
                     if consent_unresolved(consent):
                         errors.append({"url":url,"viewport":viewport["name"],"stage":"cookie_consent",
                                        "code":consent["code"],"error":"Cookie consent: "+consent["code"]})
@@ -267,6 +284,7 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                         "strategy":result.get("strategy",consent_config.get("strategy","reject_optional")),
                         "outcome":result.get("status","not_attempted"),
                         "code":result.get("code","capture_failed"),"before":before,"analysis":analysis,
+                        "observation":observation,
                         "after_baseline_index":baseline_index,"after_kind":"prepared_baseline_not_immediate",
                         "not_verified":list(CONSENT_GAPS)})
                     if analysis["status"] != "observed":
