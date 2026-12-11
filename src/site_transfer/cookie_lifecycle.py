@@ -16,6 +16,7 @@ from .consent_observation import ConsentObservation
 from .cookie_evidence import capture_viewport, inspect_banner
 from .page_readiness import check_cancelled, remaining_ms, pause
 from .pipeline import CaptureCancelled
+from .navigation_events import NavigationEvents, NavigationViolation
 
 BRANCHES = ("reject", "accept", "custom")
 PHASES = (
@@ -180,7 +181,10 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
     context = None
     page = None
     popups = []
-    navigation = []
+    navigation = None
+
+    def check_active():
+        check_cancelled(cancelled)
 
     def budget(cap=4000):
         check_cancelled(cancelled)
@@ -194,19 +198,34 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
         other.close()
 
     def new_page():
+        nonlocal navigation
         p = context.new_page()
         if original_store is not None:
             original_store.attach(p, url, viewport["name"], "cookie:"+branch)
         p.on("popup", popup)
-        p.on("framenavigated", lambda frame: navigation.append(True)
-             if frame == p.main_frame else None)
+        navigation = NavigationEvents(p, url)
         return p
 
-    def verify_location():
-        if (page.url != url or popups or gate.get("navigation_attempted") or navigation):
+    def verify_guard():
+        if page.url != url or popups or gate.get("navigation_attempted"):
             raise LifecycleError("unexpected_navigation")
 
+    def verify_location():
+        verify_guard()
+        navigation.verify(deadline, check_active)
+        verify_guard()
+
+    def close_page():
+        verify_location()
+        navigation.close()
+        page.close()
+
     def visit(reload=False):
+        if reload:
+            verify_location()
+        navigation.begin_visit(deadline, check_active)
+        if popups or gate.get("navigation_attempted"):
+            raise LifecycleError("unexpected_navigation")
         gate["scroll_read_only"] = False
         try:
             response = (page.reload(wait_until="domcontentloaded", timeout=budget(12000)) if reload else
@@ -216,8 +235,10 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
                 raise LifecycleError("visit_failed_or_redirected")
         finally:
             gate["scroll_read_only"] = True
-        navigation.clear()
-        verify_location()
+        # The planned document commit and any same-URL History API events
+        # must reconcile; never discard a delayed event at this boundary.
+        navigation.finish_visit(deadline, check_active)
+        verify_guard()
 
     def wait_observation():
         end = monotonic() + budget(cfg.get("observe_ms", 800)) / 1000
@@ -445,13 +466,14 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
             result = handle_cookie_consent(page,expected,options,cancelled,
                                           before_click=pre_choice_check,inspect_root=verify_inspected)
             row["preflight"] = {"status":result["status"],"code":result["code"]}
+            verify_location()
             if result["status"]!="dismissed":
                 raise LifecycleError("preflight_choice_unverified")
         snapshot("choice",expect_none=expect_none,banner_expected=False)
         visit(reload=True)
         snapshot("reload",expect_none=expect_none,banner_expected=False)
         open_automatic_preferences("reload_preferences",desired_states,expect_none)
-        page.close()
+        close_page()
         return desired_states,expect_none
 
     desired = [branch == "accept" if branch != "custom" else c["custom_enabled"]
@@ -492,6 +514,7 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
                         visit(reload=True)
                         snapshot("withdraw_reload",expect_none=True,banner_expected=False)
                         open_automatic_preferences("withdraw_preferences",False,True)
+            verify_location()
             row["status"] = "partial" if row["discovery_gaps"] else "observed"
             row["code"] = "automatic_discovery_incomplete" if row["discovery_gaps"] else "bounded_ui_sequence_observed"
         else:
@@ -519,13 +542,14 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
                 options.pop("selectors", None)
                 result = handle_cookie_consent(page, expected, options, cancelled, before_click=pre_choice_check)
                 row["preflight"] = {"status": result["status"], "code": result["code"]}
+                verify_location()
                 if result["status"] != "dismissed":
                     raise LifecycleError("preflight_choice_unverified")
             snapshot("choice", expect_none=no_optional, banner_expected=False)
             visit(reload=True)
             snapshot("reload", expect_none=no_optional, banner_expected=False)
             reopen("reload_preferences", desired, no_optional)
-            page.close()
+            close_page()
             page = new_page()
             visit()
             snapshot("revisit", expect_none=no_optional, banner_expected=False)
@@ -538,6 +562,7 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
                 visit(reload=True)
                 snapshot("withdraw_reload", expect_none=True, banner_expected=False)
                 reopen("withdraw_preferences", [False]*len(desired), True)
+            verify_location()
             row["status"] = "observed"
             row["code"] = "bounded_ui_sequence_observed"
     except CaptureCancelled:
@@ -546,11 +571,13 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
         if automatic:
             row["discovery_gaps"].append(str(exc))
         row["code"] = str(exc)
-    except LifecycleError as exc:
+    except (LifecycleError, NavigationViolation) as exc:
         row["code"] = str(exc)
     except Exception:
         row["code"] = "lifecycle_observation_failed"
     finally:
+        if navigation is not None:
+            navigation.close()
         if context is not None:
             context.close()
     observations = [step["network"] for step in row["steps"]]
