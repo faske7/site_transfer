@@ -153,3 +153,32 @@ def test_packaging_detects_change_after_verification(tmp_path,monkeypatch):
     monkeypatch.setattr(module,"verify_selected_evidence",altered)
     with pytest.raises(ValueError,match="changed during packaging"):
         build_kit(config(grant()),job,root,tmp_path/"kit.zip")
+
+
+def test_automatic_cookie_handoff_references_and_gaps(tmp_path):
+    root=tmp_path/"run"
+    job=fixture(root)
+    manifest=job["manifest"]
+    manifest["cookie_evidence"][0]["analysis"]={"status":"observed","controls_status":"observed",
+        "choices":{"accept_all":"recognized_unique","reject_optional":"ambiguous"},
+        "not_verified":["category_semantics"]}
+    manifest["cookie_evidence"][0]["observation"]={"clicked":False,"click_completed":False}
+    row=manifest["cookie_lifecycle"][0]
+    row.update(mode="automatic",discovery_gaps=["missing_preferences_scope"],code="automatic_discovery_incomplete")
+    row["steps"][0]["component"]={"status":"observed"}
+    row["steps"][0]["observation"]={"storage":{"status":"observed","cookies":[]},
+                                   "network":{"truncated":False}}
+    dump(root,CAPTURE,manifest)
+    output=tmp_path/"automatic.zip"
+    index=build_kit(config(grant()),job,root,output)
+    with ZipFile(output) as z:
+        graph=json.loads(z.read(GRAPH))
+        assert graph["cookie"][0]["analysis"]["json_pointer"]=="/cookie_evidence/0/analysis"
+        assert graph["cookie"][0]["observation"]["json_pointer"]=="/cookie_evidence/0/observation"
+        assert graph["cookie"][1]["phases"][0]["component"]["json_pointer"]=="/cookie_lifecycle/0/steps/0/component"
+        codes={g["code"] for g in graph["gaps"]}
+        assert {"choice_reject_optional:ambiguous","discovery:missing_preferences_scope",
+                "before_after_observation_incomplete"}<=codes
+        assert b"missing_preferences_scope" in z.read("docs/handoff/MISSING_EVIDENCE.md")
+        for item in index["files"]:
+            assert hashlib.sha256(z.read(item["path"])).hexdigest()==item["sha256"]
