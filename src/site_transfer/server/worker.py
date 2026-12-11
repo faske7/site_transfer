@@ -56,7 +56,8 @@ def run_capture(job_id):
         cookie_only = job.get("capture_mode") == MODE
         capture = capture_cookie_only if cookie_only else capture_site
         result=capture(config,run_root(project_id,job_id),update,
-                       lambda: jobs.cancelled(job_id,token))
+                       lambda: jobs.cancelled(job_id,token),
+                       **({"allow_accept_all": True} if cookie_only else {}))
         if cookie_only:
             count = len(cookie_images(result))
             observed = bool(result.get("cookie_lifecycle"))
