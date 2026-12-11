@@ -66,7 +66,7 @@ def capture_cookie_only(config, root: Path, progress=lambda data: None, cancelle
                 if cancelled():
                     raise CaptureCancelled("Cookie capture cancelled at branch boundary")
                 result = capture_lifecycle(browser, context_for, viewport, expected, root, url,
-                                           consent, branch, cancelled)
+                                           consent, branch, cancelled, capture_unrecognized=True)
                 manifest["cookie_lifecycle"].append(result)
                 if result["status"] != "observed":
                     manifest["errors"].append({"url": url, "viewport": viewport["name"],
