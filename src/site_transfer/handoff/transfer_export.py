@@ -109,8 +109,22 @@ def cookie_graph(g, manifest):
         for code in sorted(set(row.get("not_verified", []))):
             # Baseline limitations are not a claim that lifecycle failed.
             g.gap("cookie", f"baseline-{i}", "baseline_only:"+code, [ref], task, False)
+        discovery = row.get("analysis")
+        analysis_ref = None
+        if discovery is not None:
+            analysis_ref = g.ref(CAPTURE, f"/cookie_evidence/{i}/analysis")
+            analysis_task = g.task("cookie", f"pre-consent-analysis-{i}",
+                "review_required" if discovery.get("status")=="observed" and before else "blocked",
+                [analysis_ref]+([before] if before else []), [foundation],
+                ("Reproduce only sampled pre-click component hierarchy, geometry and computed styles.",
+                 "Recognized choices are observations, not authority to click unknown controls."))
+            if discovery.get("status")!="observed":
+                g.gap("cookie", f"analysis-{i}", "pre_consent_analysis_missing", [analysis_ref], analysis_task)
+            for code in discovery.get("not_verified", []):
+                g.gap("cookie", f"analysis-{i}", "pre_consent:"+code, [analysis_ref], analysis_task, False)
         rows.append({"record": ref, "before": before, "prepared_baseline": after,
-                     "task_id": task, "kind": "baseline", "viewport":row["viewport"]})
+                     "task_id": task, "kind": "baseline", "viewport":row["viewport"],
+                     **({"analysis":analysis_ref} if analysis_ref else {})})
     groups = {}
     for i,row in enumerate(manifest.get("cookie_lifecycle", [])):
         ref = g.ref(CAPTURE, f"/cookie_lifecycle/{i}")
