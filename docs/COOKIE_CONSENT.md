@@ -126,3 +126,33 @@ Screenshots under design/reference/screenshots/cookie-consent/lifecycle/. Existi
 ## PR-20.7A — Pre-consent component analysis (draft)
 
 Existing capture_evidence=true now also samples the recognized banner root before any consent click in first-seed baseline contexts. Shared measurements provide relative structural paths, sampled geometry, computed styles and semantic flags. The sample is bounded and does not collect arbitrary HTML or input values. Exact recognized consent choices are recorded as observations, not new permission to act. The existing handler rechecks the root and selected control, retains the navigation guard and does not retry a click. Analysis is embedded in cookie_evidence[].analysis and referenced in transfer-integration.json and gap tasks. Old manifests remain compatible. The screenshot still uses the original pre-click hook; ambiguous or absent selected controls may prevent that screenshot. Automatic preferences, categories, reopen/withdraw and lifecycle configuration are not yet implemented. No new browser visit or network permissions. Tests authored; execution pending.
+
+
+## PR-20.7B–E — Automatic discovery and pre-consent intelligence (draft)
+
+Opt in without manually finding preference or category selectors:
+
+~~~json
+"cookie_consent": {
+  "enabled": true,
+  "capture_evidence": true,
+  "strategy": "reject_optional",
+  "detect_automatically": true,
+  "timeout_ms": 20000,
+  "lifecycle": {
+    "enabled": true,
+    "mode": "automatic",
+    "allow_accept_all": true,
+    "viewports": ["desktop", "mobile"],
+    "observe_ms": 800
+  }
+}
+~~~
+
+This is a trusted authorized reference test, not an end-user consent policy. The explicit allow_accept_all grants the accept branch and mixed synthetic custom choice. The standard strategy controls only baseline dismissal. Optional reviewed banner_selector remains supported, including the existing RE/MAX compound root. Do not mix automatic mode with manual lifecycle controls/categories. Manual remains the default lifecycle mode and its existing requirements are unchanged.
+
+First seed per configured viewport: load with observer attached, recognize root, scoped measurements and recognized exact labels, PNG before action, recheck same root/control, click once, sample after handler, then ordinary page capture. In automatic mode incomplete pre-consent analysis/PNG prevents dismissal of an identified banner; capture records a gap and continues subject to existing quality/navigation guards. For each selected lifecycle viewport, reject/accept/custom use independent fresh contexts and the existing lifecycle engine/60s branch budget; each captures its own fresh component and PNG before choice. Baseline may already have completed in a different context, which cannot carry consent to these branches.
+
+Automatic controls: explicit cookie-specific preference labels, recognized cookie-marked roots, native labeled optional checkboxes, exact save/withdraw labels. Re-discover and recheck unique identity immediately before action. Generic Settings/OK, unrecognized labels, unsafe form/link controls, hidden/ambiguous roots, iframe/shadow/custom switch controls and unknown category semantics are not auto-clicked. Mixed custom is a bounded synthetic decision: first recognized category by sorted label key enabled, remaining disabled, requiring at least two; not inferred user preference or policy. Reopen/withdraw missing is a gap, not proof unavailable everywhere. Automatic mode attempts reload and revisit even without verified reopening. Actual category behavior, delayed actions and unsupported CMPs may remain partial.
+
+Evidence: cookie_evidence[].analysis contains scoped hierarchy, computed styles, geometry, semantic flags and recognized labels/relative paths; arbitrary copy is available visually in matching PNG, not raw DOM or arbitrary text export. cookie_evidence[].observation and cookie_lifecycle[].steps[].observation contain bounded request-attempt counts by resource type/origin, ephemeral script aliases, anonymous cookie metadata (expiry and flags) and storage entry counts. Pre-choice/withdraw samples are separate where recorded. Aliases are context-local only; no URL strings, cookie names/values, storage keys/values, headers or payloads. Observation is not optional-script classification. Existing explicit classification is still needed for conclusive negative request observations and neither classification nor silence proves execution or no tracking. Handoff references these records and records discovery gaps. No extra crawler, DB migration or relaxed network gate. Implementation and new tests are authored; user deferred execution until all stages were complete. Live acceptance pending.
