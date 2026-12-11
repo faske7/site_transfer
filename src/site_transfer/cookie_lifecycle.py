@@ -338,12 +338,16 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
             row["discovery_gaps"].append(str(exc))
             return None
         report = component(prefs)
+        if report["status"] != "observed":
+            row["discovery_gaps"].append("preference_component_unavailable")
+            snapshot(phase,expect_none=expect_none,component=report)
+            return None
         try:
             observed = auto_category_states(prefs)
         except DiscoveryUnavailable as exc:
             row["discovery_gaps"].append(str(exc))
             snapshot(phase,expect_none=expect_none,component=report)
-            return prefs
+            return None
         # Accept/reject expectations concern recognized labels only. For
         # custom, preserve the exact declared-by-observation category set.
         desired_states = (dict.fromkeys(observed,expected_states)
@@ -356,6 +360,8 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
         banner = await_discovery(auto_banner)
         report = component(banner)
         snapshot("fresh",expect_none=True,banner_expected=True,component=report)
+        if report["status"] != "observed":
+            raise DiscoveryUnavailable("pre_consent_component_unavailable")
         desired_states = branch == "accept"
         expect_none = branch == "reject"
         if branch == "custom":
@@ -368,6 +374,8 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
             prefs = await_discovery(lambda:preference_scope(page))
             report = component(prefs)
             snapshot("preferences_open",expect_none=True,component=report)
+            if report["status"] != "observed":
+                raise DiscoveryUnavailable("preference_component_unavailable")
             initial = discover_categories(prefs)
             # A custom choice needs both an enabled and a disabled optional
             # category; never guess the semantics of unknown controls.
@@ -386,8 +394,11 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
                 if current[key].is_checked()!=enabled:
                     current[key].click(timeout=budget(2000),no_wait_after=True)
                     verify_location()
+            report = component(prefs)
             snapshot("categories_selected",expect_none=True,
-                     expected_categories=desired_states,component=component(prefs))
+                     expected_categories=desired_states,component=report)
+            if report["status"] != "observed":
+                raise DiscoveryUnavailable("preference_component_unavailable")
             pre_choice_check()
             click_discovered(prefs,"save",find_button(prefs,"save"),
                 lambda:(current := preference_scope(page),find_button(current,"save")))
@@ -416,6 +427,8 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
                for c in cfg.get("categories",[])]
     no_optional = not any(desired)
     try:
+        if automatic and cfg.get("allow_accept_all") is not True:
+            raise LifecycleError("automatic_lifecycle_not_authorized")
         context = context_factory(browser, viewport, expected, network_gate=gate)
         context.on("request", observer.request)
         if automatic:
