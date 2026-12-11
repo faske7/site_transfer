@@ -76,8 +76,19 @@ def recognized_controls(root):
             # Provider ID matches may have unrelated or sensitive labels.
             from .cookie_consent import ACCEPT, REJECT, NECESSARY
             allowed = ACCEPT | REJECT | NECESSARY | set().union(*LABELS.values())
+            path = node.evaluate("""(el,root) => {
+              const parts=[]; let n=el;
+              while(n && n!==root && parts.length<23) {
+                let pos=1;
+                for(let s=n.previousElementSibling;s;s=s.previousElementSibling)
+                  if(s.localName===n.localName) pos++;
+                parts.unshift(CSS.escape(n.localName)+':nth-of-type('+pos+')');
+                n=n.parentElement;
+              }
+              return n===root?[':scope',...parts].join(' > '):null;
+            }""",root)
             result.append({"kinds": kinds, "label": label if label in allowed else None,
-                           "rect_viewport_css_px": node.bounding_box()})
+                           "relative_path":path,"rect_viewport_css_px": node.bounding_box()})
     return result
 
 
