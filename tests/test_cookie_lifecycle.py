@@ -138,3 +138,102 @@ def test_browser_lifecycle(browser, tmp_path, branch):
     assert "synthetic-secret" not in json.dumps(result)
     assert "execution_verified" in json.dumps(result)
     assert selected_lifecycle_files({"routes":[URL],"cookie_lifecycle":[result]})
+
+
+def automatic_options():
+    return {"enabled":True,"capture_evidence":True,"strategy":"reject_optional",
+            "lifecycle":{"enabled":True,"mode":"automatic","allow_accept_all":True,
+                         "viewports":["mobile"],"observe_ms":500}}
+
+
+def test_automatic_lifecycle_needs_no_manual_selectors():
+    cfg={"source":{"url":URL},"target":{"project_name":"demo"},
+         "browser":{"cookie_consent":automatic_options()}}
+    validate_config(cfg)
+    cfg["browser"]["cookie_consent"]["lifecycle"]["preferences_root"]="#cookie-settings"
+    with pytest.raises(ConfigError):
+        validate_config(cfg)
+
+
+@pytest.mark.parametrize("field",["allow_accept_all","capture_evidence"])
+def test_automatic_lifecycle_requires_explicit_authorization_and_analysis(field):
+    options=automatic_options()
+    if field=="allow_accept_all":
+        del options["lifecycle"][field]
+    else:
+        del options[field]
+    with pytest.raises(ConfigError):
+        validate_config({"source":{"url":URL},"target":{"project_name":"demo"},
+                         "browser":{"cookie_consent":options}})
+
+
+AUTO_HTML = (HTML.replace(">Settings</button>",">Cookie settings</button>")
+            .replace('<input type="checkbox" id="analytics">','<label>Analytics cookies<input type="checkbox" id="analytics"></label>')
+            .replace('<input type="checkbox" id="marketing">','<label>Marketing cookies<input type="checkbox" id="marketing"></label>'))
+
+
+@pytest.mark.parametrize("branch",["reject","accept","custom"])
+def test_automatic_browser_lifecycle(browser,tmp_path,branch):
+    contexts=[]
+    def factory(browser,viewport,expected,network_gate=None):
+        ctx=context_for(browser,viewport,expected,network_gate)
+        contexts.append(ctx)
+        def route(r):
+            if r.request.url==URL and not network_gate["scroll_read_only"]:
+                r.fulfill(status=200,content_type="text/html; charset=utf-8",body=AUTO_HTML)
+            else:
+                r.fallback()
+        ctx.route("**/*",route)
+        return ctx
+    result=capture_lifecycle(browser,factory,VIEW,origin(URL),tmp_path,URL,
+                             automatic_options(),branch,lambda:False)
+    assert len(contexts)==1
+    assert result["status"]=="observed",result
+    steps={s["phase"]:s for s in result["steps"]}
+    assert steps["fresh"]["component"]["status"]=="observed"
+    assert steps["fresh"]["checks"]["banner_visible"] is True
+    assert steps["choice"]["checks"]["banner_visible"] is False
+    assert "reload_preferences" in steps and "revisit_preferences" in steps
+    assert steps["fresh"]["observation"]["storage"]["cookies"]==[]
+    assert steps["choice"]["observation"]["storage"]["cookies"]
+    assert result["network_status"]=="inconclusive"
+    if branch=="custom":
+        assert result["automatic_custom_choice"]=={"analytics":True,"marketing":False}
+        assert steps["categories_selected"]["checks"]["categories_observed"]==result["automatic_custom_choice"]
+    if branch=="accept":
+        assert steps["withdraw_preferences"]["checks"]["categories_observed"]=={"analytics":False,"marketing":False}
+    assert "synthetic-secret" not in json.dumps(result)
+    assert selected_lifecycle_files({"routes":[URL],"cookie_lifecycle":[result]})
+
+
+def test_automatic_lifecycle_without_preferences_preserves_revisit(browser,tmp_path):
+    html=AUTO_HTML.replace("Cookie settings</button>","Unrecognized action</button>")
+    def factory(browser,viewport,expected,network_gate=None):
+        ctx=context_for(browser,viewport,expected,network_gate)
+        ctx.route("**/*",lambda r:r.fulfill(status=200,content_type="text/html; charset=utf-8",body=html)
+                  if r.request.url==URL and not network_gate["scroll_read_only"] else r.fallback())
+        return ctx
+    row=capture_lifecycle(browser,factory,VIEW,origin(URL),tmp_path,URL,
+                          automatic_options(),"reject",lambda:False)
+    assert row["status"]=="partial",row
+    assert [s["phase"] for s in row["steps"]]==["fresh","choice","reload","revisit"]
+    assert "missing_preferences_scope" in row["discovery_gaps"]
+
+
+def test_automatic_storage_and_network_redaction():
+    from site_transfer.consent_observation import ConsentObservation
+    obs=ConsentObservation(origin(URL))
+    obs.request(SimpleNamespace(resource_type="script",url=URL+"private.js?token=secret"))
+    obs.request(SimpleNamespace(resource_type="xhr",url="https://other.example/secret"))
+    context=SimpleNamespace(cookies=lambda urls:[{"name":"secret-name","domain":"secret-domain",
+        "path":"/secret-path","value":"secret-value","expires":-1,"secure":True,"httpOnly":True}])
+    page=SimpleNamespace(evaluate=lambda js:{"local_storage_entries":1,"session_storage_entries":0})
+    first=obs.snapshot(context,page,URL)
+    obs.reset()
+    obs.request(SimpleNamespace(resource_type="script",url=URL+"private.js?token=another"))
+    second=obs.snapshot(context,page,URL)
+    assert first["storage"]["cookies"][0]["alias"]==second["storage"]["cookies"][0]["alias"]=="1"
+    assert second["network"]["script_attempts_by_context_alias"]=={"1":1}
+    assert first["network"]["by_type_and_origin"]["xhr"]=={"other_origin":1}
+    assert "secret" not in json.dumps([first,second])
+    assert "private.js" not in json.dumps([first,second])
