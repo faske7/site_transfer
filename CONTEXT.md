@@ -173,3 +173,13 @@ Added assets.original_files opt-in mirrored schema and exact URL/MIME/SHA-256 gr
 
 ## PR-20.5 — Codex Handoff Integration (draft)
 Core implementation in src/site_transfer/handoff/transfer_export.py and manifest.py: verified selected-run graph transfer-integration.json with stable evidence/task/gap IDs, checked JSON pointers and ordered task dependencies; separate cookie UI/network review, behavior steps and asset dependency references. Direct missing dependencies and incomplete steps block relevant tasks. Generates three scoped guides, extends plan and missing-evidence reports while retaining social content, indexes derived SHA-256 and streams selected bytes with hash/size checks during packaging. Legacy captures retain existing export path by design. See docs/TRANSFER_HANDOFF.md. User explicitly deferred tests to Mac; tests/test_transfer_handoff.py authored, not executed. No live capture, merge or deploy. Pending transitive original dependency blocking, dedicated Studio GUI review, all runtime/regression acceptance and measured token savings. Next PR-20.6 acceptance after remaining scope review; keep Draft.
+
+## PR-20.6 — Local regression (2026-12-11)
+
+- macOS ARM64, Python 3.13.7.
+- PR-20 targeted tests: 170 passed.
+- Full regression: 516 passed, 14 skipped, 0 failed.
+- Fixed outdated Reference Kit size-limit test expectation.
+- Production size limit unchanged.
+- PostgreSQL integration tests require a disposable test DSN.
+- Frontend, Docker and live capture acceptance pending.
