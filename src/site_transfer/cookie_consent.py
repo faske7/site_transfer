@@ -216,7 +216,7 @@ def _within(root,control):
     }""",control)
 
 
-def handle_cookie_consent(page, expected, config=None, cancelled=lambda:False):
+def handle_cookie_consent(page, expected, config=None, cancelled=lambda:False, *, before_click=None):
     """Return evidence of dismissal, not proof of the vendor's consent storage.
 
     At most one real click, even if verification times out. No raw site text,
@@ -377,6 +377,28 @@ def handle_cookie_consent(page, expected, config=None, cancelled=lambda:False):
         check_cancelled(cancelled)
         if changed():
             return result("failed","navigation_changed")
+        if before_click is not None:
+            stage="before_evidence"
+            before_click(min(1500, max(0, remaining_ms(deadline)-350)))
+            check_cancelled(cancelled)
+            if changed():
+                return result("failed","navigation_changed")
+            # Screenshot may have allowed a DOM transition. Never click stale
+            # or ambiguous controls, and never extend the original budget.
+            roots,ambiguous=_roots(page,expected,config)
+            if ambiguous or len(roots)!=1 or not root_handle.is_visible() or not root_handle.evaluate("(a,b)=>a===b",roots[0]):
+                return result("unresolved","banner_changed_before_click")
+            matches,ambiguous=_controls(root_handle,config,strategy)
+            if (ambiguous or len(matches)!=1 or not handle.is_visible()
+                    or not handle.evaluate("(a,b)=>a===b",matches[0])
+                    or not _within(root_handle,handle)
+                    or not _matches_control(handle.evaluate(CONTROL_JS),strategy)
+                    or handle.owner_frame() is None or origin(handle.owner_frame().url)!=expected):
+                return result("unresolved","control_changed_before_click")
+            if changed():
+                return result("failed","navigation_changed")
+            if remaining_ms(deadline)<350:
+                return result("unresolved","consent_budget_exhausted")
         stage="click"
         clicked=True
         handle.click(timeout=max(1,min(5000,remaining_ms(deadline))),no_wait_after=True)

@@ -53,7 +53,7 @@ def planned_devices(url):
     return [dict(profile,url=url,status="not_attempted") for profile in profiles()]
 
 
-def capture_device(browser, expected, root:Path, entry, cancelled=lambda:False, *, consent_config=None, social_enabled=False, social_store=None):
+def capture_device(browser, expected, root:Path, entry, cancelled=lambda:False, *, consent_config=None, social_enabled=False, social_store=None, original_store=None):
     if cancelled():
         raise CaptureCancelled("Capture cancelled before device capture")
     result=dict(entry)
@@ -63,6 +63,8 @@ def capture_device(browser, expected, root:Path, entry, cancelled=lambda:False, 
         options=device_options(entry,browser.version)
         context=context_for(browser,entry,expected,device_options=options)
         page=context.new_page()
+        if original_store is not None:
+            original_store.attach(page, entry["url"], entry["id"], "device")
         social_loaded = LoadedImages(page) if social_store is not None and social_store.approvals else None
         response=page.goto(entry["url"],wait_until="domcontentloaded",timeout=12000)
         if response is None or response.status>=400 or origin(page.url)!=expected:

@@ -108,7 +108,7 @@ def write_bytes(root, relative, data):
 
 
 def capture_timeline(browser,viewport,expected,root,url,options,profile,consent_config,
-                     cancelled=lambda:False,checkpoint=lambda entry:None):
+                     cancelled=lambda:False,checkpoint=lambda entry:None, *, original_store=None):
     start=monotonic()
     deadline=start+options.get("timeout_ms",300000)/1000
     prefix=sequence_prefix(url,viewport["name"])
@@ -151,6 +151,8 @@ def capture_timeline(browser,viewport,expected,root,url,options,profile,consent_
         check_cancelled(cancelled)
         context=context_for(browser,viewport,expected)
         page=context.new_page()
+        if original_store is not None:
+            original_store.attach(page, url, viewport["name"], "scroll_timeline")
         def close_popup(popup):
             popups.append(True)
             popup.close()
