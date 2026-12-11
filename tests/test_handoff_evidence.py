@@ -167,5 +167,5 @@ def test_shared_verifier_preserves_legacy_export_contract(run):
 def test_size_limit(run, monkeypatch):
     root, job = run
     monkeypatch.setattr("site_transfer.manifest.MAX_BYTES", 1)
-    with pytest.raises(ValueError, match="512 MiB"):
+    with pytest.raises(ValueError, match=r"Reference kit exceeds .*limit 1 bytes"):
         load_evidence(job, root)
