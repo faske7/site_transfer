@@ -349,10 +349,12 @@ def handle_cookie_consent(page, expected, config=None, cancelled=lambda:False, *
                         if inspected_root is None:
                             stage="pre_consent_analysis"
                             inspected_root=root_handle
-                            inspect_root(root_handle, max(0, remaining_ms(deadline)-350))
+                            inspected = inspect_root(root_handle, max(0, remaining_ms(deadline)-350))
                             check_cancelled(cancelled)
                             if changed():
                                 return result("failed","navigation_changed")
+                            if inspected is False:
+                                return result("unresolved","pre_consent_analysis_unavailable")
                         current, conflict=_roots(page,expected,config)
                         if (conflict or len(current)!=1 or not inspected_root.is_visible()
                                 or not inspected_root.evaluate("(a,b)=>a===b",current[0])):
