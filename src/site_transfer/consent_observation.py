@@ -5,6 +5,7 @@ across branches. No raw URLs, cookie names/values, storage keys or payloads.
 """
 from time import time
 from .browser import origin
+from urllib.parse import urlsplit
 
 MAX_REQUESTS = 10000
 MAX_IDENTITIES = 128
@@ -33,8 +34,7 @@ class ConsentObservation:
         kind = request.resource_type
         kind = kind if kind in TYPES else "other"
         try:
-            from .cookie_lifecycle import script_key
-            key = script_key(request.url)
+            key = (origin(request.url),urlsplit(request.url).path or "/")
             scope = "same_origin" if key[0] == self.expected else "other_origin"
         except (ValueError, TypeError):
             scope, key = "unknown", None
@@ -65,7 +65,7 @@ class ConsentObservation:
             result["truncated"] = len(cookies) > MAX_IDENTITIES
             now = time()
             for item in cookies[:MAX_IDENTITIES]:
-                identity = (item.get("name"),item.get("domain"),item.get("path"))
+                identity = (item.get("name"),item.get("domain"),item.get("path"),item.get("partitionKey"))
                 if identity not in self.cookies:
                     if len(self.cookies) >= MAX_IDENTITIES:
                         result["truncated"] = True
@@ -91,6 +91,8 @@ class ConsentObservation:
             result.update(counts)
             if any(value is None for value in counts.values()):
                 result["status"] = "partial"
+            if any(value == 10000 for value in counts.values()):
+                result["truncated"] = True
         except Exception:
             result["status"] = "partial"
         return result
