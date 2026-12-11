@@ -21,7 +21,7 @@ from .social_extraction import SocialAssetStore, LoadedImages
 from .pipeline import CaptureCancelled
 from .reliable_capture import capture_png, QualityFailure
 from .cookie_consent import handle_cookie_consent, consent_unresolved, consent_quality
-from .cookie_evidence import capture_before, GAPS as CONSENT_GAPS
+from .cookie_evidence import capture_before, inspect_banner, GAPS as CONSENT_GAPS
 from .cookie_lifecycle import capture_lifecycle, BRANCHES
 from .scroll_timeline import capture_timeline, LIMITATIONS as TIMELINE_LIMITATIONS
 from urllib.parse import urlsplit
@@ -150,6 +150,10 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                 consent = None
                 evidence = consent_evidence_enabled and index == 0
                 before = {"status":"unavailable","code":"no_verified_preclick_state"}
+                analysis = {"status":"unavailable","code":"no_recognized_root"}
+                def analyse_before(banner, budget):
+                    analysis.clear()
+                    analysis.update(inspect_banner(banner, consent_config, budget, cancelled))
                 def snapshot_before(budget):
                     before.update(capture_before(page, root, url, viewport["name"], budget, cancelled))
                     if before["status"] == "captured":
@@ -164,7 +168,7 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                     if response is None or response.status >= 400 or origin(page.url) != expected:
                         raise ValueError("Page failed or redirected outside source origin")
                     if evidence:
-                        consent = handle_cookie_consent(page, expected, consent_config, cancelled, before_click=snapshot_before)
+                        consent = handle_cookie_consent(page, expected, consent_config, cancelled, before_click=snapshot_before, inspect_root=analyse_before)
                     else:
                         consent = handle_cookie_consent(page, expected, consent_config, cancelled)
                     if consent_unresolved(consent):
@@ -256,9 +260,12 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                     consent_entries.append({"url":url,"viewport":viewport["name"],
                         "strategy":result.get("strategy",consent_config.get("strategy","reject_optional")),
                         "outcome":result.get("status","not_attempted"),
-                        "code":result.get("code","capture_failed"),"before":before,
+                        "code":result.get("code","capture_failed"),"before":before,"analysis":analysis,
                         "after_baseline_index":baseline_index,"after_kind":"prepared_baseline_not_immediate",
                         "not_verified":list(CONSENT_GAPS)})
+                    if analysis["status"] != "observed":
+                        errors.append({"url":url,"viewport":viewport["name"],"stage":"cookie_analysis",
+                                       "code":analysis["code"],"error":"Pre-consent component analysis unavailable"})
                     if before["status"] != "captured":
                         errors.append({"url":url,"viewport":viewport["name"],"stage":"cookie_evidence",
                                        "code":before["code"],"error":"Pre-click cookie screenshot unavailable"})
