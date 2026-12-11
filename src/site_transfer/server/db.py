@@ -46,6 +46,10 @@ def migrate():
             from .lifecycle_schema import upgrade
             upgrade(conn)
             conn.execute("INSERT INTO studio_schema (version) VALUES (4)")
+        if not conn.execute("SELECT version FROM studio_schema WHERE version=5").fetchone():
+            conn.execute("""ALTER TABLE capture_jobs ADD COLUMN capture_mode text NOT NULL DEFAULT 'full'
+                CHECK (capture_mode IN ('full','cookie_only'))""")
+            conn.execute("INSERT INTO studio_schema (version) VALUES (5)")
 
 
 def create_project(project_id: UUID, config: dict) -> dict:
@@ -71,7 +75,7 @@ def list_projects(limit: int, offset: int) -> list[dict]:
 
 def ready() -> bool:
     with connect() as conn:
-        return conn.execute("SELECT version FROM studio_schema WHERE version = 4").fetchone() is not None
+        return conn.execute("SELECT version FROM studio_schema WHERE version = 5").fetchone() is not None
 
 
 def update_social_approvals(project_id, expected, approvals):
