@@ -48,7 +48,8 @@ def migrate():
             conn.execute("INSERT INTO studio_schema (version) VALUES (4)")
         if not conn.execute("SELECT version FROM studio_schema WHERE version=5").fetchone():
             conn.execute("""ALTER TABLE capture_jobs ADD COLUMN capture_mode text NOT NULL DEFAULT 'full'
-                CHECK (capture_mode IN ('full','cookie_only'))""")
+                CHECK (capture_mode IN ('full','cookie_only') AND
+                       NOT (capture_mode='cookie_only' AND pipeline_enabled))""")
             conn.execute("INSERT INTO studio_schema (version) VALUES (5)")
 
 
