@@ -494,3 +494,12 @@ def test_pre_consent_ambiguous_controls_observed_not_clicked(page):
     assert observations[0]["choices"]["reject_optional"]=="ambiguous"
     assert not result["clicked"]
     assert page.evaluate("window.choice === undefined")
+
+
+def test_pre_consent_analysis_failure_prevents_dismissal(page):
+    load(page,HTML)
+    result=handle_cookie_consent(page,origin(URL),dict(OPTIONS,timeout_ms=5000),
+                                 inspect_root=lambda root,budget:False)
+    assert result["code"]=="pre_consent_analysis_unavailable"
+    assert not result["clicked"]
+    assert page.locator("#cookie-banner").is_visible()
