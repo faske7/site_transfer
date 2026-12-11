@@ -6,6 +6,7 @@ from uuid import UUID
 from celery import Celery, signals
 from celery.exceptions import SoftTimeLimitExceeded
 from site_transfer.capture import capture_site
+from site_transfer.cookie_capture import capture_cookie_only, cookie_images, MODE
 from site_transfer.pipeline import CaptureCancelled, make_kit
 from . import db, jobs
 from .storage import run_root, append_capture_context
@@ -52,11 +53,20 @@ def run_capture(job_id):
                 raise CaptureCancelled("Capture ownership lost")
             count=len(manifest["artifacts"])
             design_count=len(manifest.get("design_reports",[]))
-        result=capture_site(config,run_root(project_id,job_id),update,
-                            lambda: jobs.cancelled(job_id,token))
-        status="completed" if count and not result["errors"] else "partial" if count else "failed"
-        if not count:
-            error="No screenshots captured"
+        cookie_only = job.get("capture_mode") == MODE
+        capture = capture_cookie_only if cookie_only else capture_site
+        result=capture(config,run_root(project_id,job_id),update,
+                       lambda: jobs.cancelled(job_id,token))
+        if cookie_only:
+            count = len(cookie_images(result))
+            observed = bool(result.get("cookie_lifecycle"))
+            status = "completed" if observed and not result["errors"] else "partial" if observed else "failed"
+            if not observed:
+                error = "No cookie lifecycle observations recorded"
+        else:
+            status="completed" if count and not result["errors"] else "partial" if count else "failed"
+            if not count:
+                error="No screenshots captured"
     except CaptureCancelled:
         error="Capture interrupted; recorded evidence preserved"
     except SoftTimeLimitExceeded:
