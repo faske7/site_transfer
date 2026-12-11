@@ -43,7 +43,10 @@ def cookie_options(config):
     return routes[0], views, consent
 
 
-def capture_cookie_only(config, root: Path, progress=lambda data: None, cancelled=lambda: False):
+def capture_cookie_only(config, root: Path, progress=lambda data: None, cancelled=lambda: False, *,
+                        allow_accept_all=False):
+    if allow_accept_all is not True:
+        raise ValueError("Explicit authorization for all consent branches is required")
     url, views, consent = cookie_options(config)
     expected = public_url(config["source"]["url"])
     root.mkdir(parents=True, exist_ok=False)
