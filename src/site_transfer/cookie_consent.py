@@ -216,7 +216,7 @@ def _within(root,control):
     }""",control)
 
 
-def handle_cookie_consent(page, expected, config=None, cancelled=lambda:False, *, before_click=None):
+def handle_cookie_consent(page, expected, config=None, cancelled=lambda:False, *, before_click=None, inspect_root=None):
     """Return evidence of dismissal, not proof of the vendor's consent storage.
 
     At most one real click, even if verification times out. No raw site text,
@@ -241,6 +241,7 @@ def handle_cookie_consent(page, expected, config=None, cancelled=lambda:False, *
     stage="observer"
     transient_retries=0
     scan_complete=False
+    inspected_root=None
 
     def on_request(request):
         if request.is_navigation_request():
@@ -344,6 +345,19 @@ def handle_cookie_consent(page, expected, config=None, cancelled=lambda:False, *
                 if roots:
                     detected=True
                     root_handle=roots[0]
+                    if inspect_root is not None:
+                        if inspected_root is None:
+                            stage="pre_consent_analysis"
+                            inspected_root=root_handle
+                            inspect_root(root_handle, max(0, remaining_ms(deadline)-350))
+                            check_cancelled(cancelled)
+                            if changed():
+                                return result("failed","navigation_changed")
+                        current, conflict=_roots(page,expected,config)
+                        if (conflict or len(current)!=1 or not inspected_root.is_visible()
+                                or not inspected_root.evaluate("(a,b)=>a===b",current[0])):
+                            return result("unresolved","banner_changed_after_analysis")
+                        root_handle=current[0]
                     stage="control_detection"
                     matches,ambiguous=_controls(root_handle,config,strategy)
                     if ambiguous:
