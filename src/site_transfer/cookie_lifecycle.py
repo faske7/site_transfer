@@ -272,6 +272,10 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
     def pre_choice_check(_budget=None):
         verify_location()
         row["pre_choice_network"] = observer.report(True)
+        if automatic:
+            row["pre_choice_observation"] = privacy.snapshot(context,page,url)
+            verify_location()
+            privacy.reset()
         observer.reset()
         if row["pre_choice_network"]["result"] == "optional_request_observed":
             raise LifecycleError("optional_request_before_choice")
@@ -350,6 +354,12 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
             return None
         # Accept/reject expectations concern recognized labels only. For
         # custom, preserve the exact declared-by-observation category set.
+        labels = sorted(observed)
+        if "observed_category_labels" in row and row["observed_category_labels"] != labels:
+            row["discovery_gaps"].append("category_set_changed")
+            snapshot(phase,expect_none=expect_none,observed_categories=observed,component=report)
+            return None
+        row["observed_category_labels"] = labels
         desired_states = (dict.fromkeys(observed,expected_states)
                           if isinstance(expected_states,bool) else expected_states)
         snapshot(phase,expect_none=expect_none,expected_categories=desired_states,
@@ -373,10 +383,16 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
                 lambda:(current := auto_banner(),find_button(current,"preferences")))
             prefs = await_discovery(lambda:preference_scope(page))
             report = component(prefs)
-            snapshot("preferences_open",expect_none=True,component=report)
+            try:
+                initial = discover_categories(prefs)
+            except DiscoveryUnavailable:
+                snapshot("preferences_open",expect_none=True,component=report)
+                raise
+            snapshot("preferences_open",expect_none=True,component=report,
+                     observed_categories={key:bool(node.is_checked()) for key,node in initial.items()})
             if report["status"] != "observed":
                 raise DiscoveryUnavailable("preference_component_unavailable")
-            initial = discover_categories(prefs)
+            row["observed_category_labels"] = sorted(initial)
             # A custom choice needs both an enabled and a disabled optional
             # category; never guess the semantics of unknown controls.
             if len(initial)<2:
@@ -451,6 +467,9 @@ def capture_lifecycle(browser, context_factory, viewport, expected, root, url,
                         row["discovery_gaps"].append(str(exc))
                     else:
                         row["pre_withdraw_network"] = observer.report(False)
+                        row["pre_withdraw_observation"] = privacy.snapshot(context,page,url)
+                        verify_location()
+                        privacy.reset()
                         observer.reset()
                         click_discovered(prefs,"withdraw",target,
                             lambda:(current := preference_scope(page),find_button(current,"withdraw")))
