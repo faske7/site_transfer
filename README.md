@@ -56,3 +56,5 @@ PR-16 introduces [Scroll Intelligence](docs/SCROLL_INTELLIGENCE.md), shared whee
 PR-17 adds bounded shared DOM candidate caching, pixel-equivalent timeline diff optimization and additive diagnostics. See [architecture](docs/SCROLL_PERFORMANCE.md) and [benchmark/acceptance](docs/SCROLL_PERFORMANCE_BENCHMARK.md).
 
 Horizontal Homepage Capture derives verified horizontal strips and discrete dynamic storyboards from existing desktop homepage timelines; see [configuration and evidence limits](docs/HORIZONTAL_HOMEPAGE_CAPTURE.md).
+
+PR-20.8 adds a dedicated [Cookie-only capture mode](docs/COOKIE_ONLY_CAPTURE.md): isolated consent lifecycle diagnostics and a separate evidence ZIP without full-site capture.
