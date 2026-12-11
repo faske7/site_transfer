@@ -458,3 +458,39 @@ def test_changed_control_not_clicked_after_snapshot(page):
                                    before_click=snapshot)
     assert not result["clicked"], result
     assert page.evaluate("window.choice === undefined")
+
+
+@pytest.mark.parametrize("width,height",[(1440,900),(390,844)])
+def test_pre_consent_component_before_click(page,width,height):
+    from site_transfer.cookie_evidence import inspect_banner
+    page.set_viewport_size({"width":width,"height":height})
+    load(page,HTML)
+    observations=[]
+    def inspect(root,budget):
+        assert page.evaluate("window.choice === undefined")
+        observations.append(inspect_banner(root,OPTIONS,budget,lambda:False))
+    result=handle_cookie_consent(page,origin(URL),dict(OPTIONS,timeout_ms=5000),inspect_root=inspect)
+    assert result["status"]=="dismissed",result
+    assert len(observations)==1
+    report=observations[0]
+    assert report["status"]=="observed",report
+    assert report["choices"]["accept_all"]=="recognized_unique"
+    assert report["choices"]["reject_optional"]=="recognized_unique"
+    rows=report["measurements"]["elements"]
+    assert rows[0]["selector"]==":scope"
+    assert rows[0]["style"]["position"]=="fixed"
+    assert all(row["tag"]!="h1" for row in rows)
+    assert report["measurements"]["viewport"]["width"]==width
+    assert page.evaluate("window.choice")=="reject"
+
+
+def test_pre_consent_ambiguous_controls_observed_not_clicked(page):
+    from site_transfer.cookie_evidence import inspect_banner
+    load(page,HTML.replace("Přijmout vše","Odmítnout vše"))
+    observations=[]
+    result=handle_cookie_consent(page,origin(URL),dict(OPTIONS,timeout_ms=5000),
+        inspect_root=lambda root,budget: observations.append(inspect_banner(root,OPTIONS,budget,lambda:False)))
+    assert result["code"]=="ambiguous_control",result
+    assert observations[0]["choices"]["reject_optional"]=="ambiguous"
+    assert not result["clicked"]
+    assert page.evaluate("window.choice === undefined")
