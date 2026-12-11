@@ -153,8 +153,14 @@ def capture_site(config, root: Path, progress=lambda data: None, cancelled=lambd
                 analysis = {"status":"unavailable","code":"no_recognized_root"}
                 def analyse_before(banner, budget):
                     analysis.clear()
-                    analysis.update(inspect_banner(banner, consent_config, budget, cancelled))
+                    from time import monotonic
+                    started = monotonic()
+                    analysis.update(inspect_banner(banner, consent_config, min(1000, budget), cancelled))
+                    left = budget - int((monotonic() - started) * 1000)
+                    snapshot_before(min(1500, left))
                 def snapshot_before(budget):
+                    if before["status"] == "captured":
+                        return
                     before.update(capture_before(page, root, url, viewport["name"], budget, cancelled))
                     if before["status"] == "captured":
                         before.pop("code", None)
