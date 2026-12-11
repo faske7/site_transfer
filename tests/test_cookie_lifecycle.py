@@ -237,3 +237,37 @@ def test_automatic_storage_and_network_redaction():
     assert first["network"]["by_type_and_origin"]["xhr"]=={"other_origin":1}
     assert "secret" not in json.dumps([first,second])
     assert "private.js" not in json.dumps([first,second])
+
+
+@pytest.mark.parametrize("action,allowed", [
+    ("history.replaceState({}, '', location.href)", True),
+    ("history.pushState({}, '', location.href)", True),
+    ("history.pushState({}, '', '?changed=1'); history.replaceState({}, '', '/')", False),
+    ("location.reload()", False),
+])
+def test_lifecycle_navigation_classification(browser, tmp_path, action, allowed):
+    # A delayed hydration event reproduces the pre-consent timing reported by
+    # RE/MAX; no external reference or additional network permission is used.
+    html = AUTO_HTML + "<script>setTimeout(() => {" + action + "}, 100)</script>"
+
+    def factory(browser, viewport, expected, network_gate=None):
+        ctx = context_for(browser, viewport, expected, network_gate)
+        def route(r):
+            if r.request.url == URL and not network_gate["scroll_read_only"]:
+                r.fulfill(status=200, content_type="text/html; charset=utf-8", body=html)
+            else:
+                r.fallback()
+        ctx.route("**/*", route)
+        return ctx
+
+    row = capture_lifecycle(browser, factory, VIEW, origin(URL), tmp_path,
+                            URL, automatic_options(), "reject", lambda: False)
+    if allowed:
+        assert row["status"] == "observed", row
+        assert row["steps"][0]["phase"] == "fresh"
+        assert row["steps"][0]["image"]["status"] == "captured"
+        assert row["preflight"]["status"] == "dismissed"
+    else:
+        assert row["status"] == "partial", row
+        assert row["code"] == "unexpected_navigation", row
+        assert not row.get("preflight")
